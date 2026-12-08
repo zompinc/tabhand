@@ -1,0 +1,35 @@
+// Adapted from MCPSafari's Tests/helpers/extension-sources.mjs.
+import { readFileSync } from "node:fs";
+
+const CONTENT = new URL("../../src/content/", import.meta.url);
+const BACKGROUND = new URL("../../src/background/", import.meta.url);
+
+/** The content script files, in the order the manifest injects them. */
+export const CONTENT_SCRIPT_FILES = [
+    "content-core.js",
+    "content-snapshot.js",
+    "content-target.js",
+    "content-input.js",
+    "content-gesture.js",
+    "dialog-interceptor.js",
+    "content-io.js",
+    "content.js",
+];
+
+/**
+ * The content script as one source string. Every file is its own IIFE sharing
+ * one namespace on the isolated world, so running them back to back in one
+ * realm is the same as injecting them in order.
+ */
+export function contentScriptSource() {
+    return CONTENT_SCRIPT_FILES.map((file) => readFileSync(new URL(file, CONTENT), "utf8")).join("\n");
+}
+
+export function extensionSource(file) {
+    for (const dir of [CONTENT, BACKGROUND]) {
+        try {
+            return readFileSync(new URL(file, dir), "utf8");
+        } catch (_) { /* try the next */ }
+    }
+    throw new Error(`no extension source named ${file}`);
+}

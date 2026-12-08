@@ -6,16 +6,22 @@
       "detail": "Build the server and both extension packages",
       "dependsOrder": "sequence",
       "dependsOn": ["cargo: build", "extension: build"],
-      "group": { "kind": "build", "isDefault": true },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
       "problemMatcher": []
     },
     {
       "label": "test",
-      "type": "process",
-      "command": "cargo",
-      "args": ["test"],
-      "group": { "kind": "test", "isDefault": true },
-      "problemMatcher": ["$rustc"]
+      "detail": "Rust tests, then the extension's",
+      "dependsOrder": "sequence",
+      "dependsOn": ["cargo: test", "extension: test"],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
     },
     {
       "label": "cargo: build",
@@ -46,6 +52,20 @@
       "command": "cargo",
       "args": ["run", "--", "doctor"],
       "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "cargo: test",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test"],
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "extension: test",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["test"],
+      "problemMatcher": []
     }
   ]
 }
