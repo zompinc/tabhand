@@ -1,0 +1,87 @@
+//! tabhand: an MCP server that lets an agent work in the user's own browser.
+//! See `docs/design.md`.
+//!
+//! One binary runs in three roles: the MCP server (no subcommand), the native
+//! messaging host (started by the browser), and the `install`, `uninstall`
+//! and `doctor` commands.
+
+mod bridge;
+mod host;
+mod install;
+mod ipc;
+mod mcp;
+mod paths;
+mod protocol;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "tabhand", version = env!("TABHAND_VERSION"), about)]
+struct Cli {
+    /// A name for this server, shown in the extension's popup.
+    #[arg(long, env = "TABHAND_NAME", global = true)]
+    name: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Copy this binary into the data directory and register it with every
+    /// supported browser.
+    Install {
+        /// Another extension ID allowed to start the host (an ID containing
+        /// `@` is a Firefox add-on ID). Repeatable.
+        #[arg(long = "extension-id")]
+        extension_ids: Vec<String>,
+    },
+    /// Remove every registration and the installed copy.
+    Uninstall,
+    /// Check the installation and list connected browsers, changing nothing.
+    Doctor,
+    /// Run as the native messaging host. Browsers start it this way on their
+    /// own; there is no need to run it by hand.
+    Host,
+}
+
+fn main() -> anyhow::Result<()> {
+    // stdout carries MCP or native messaging, so logs go to stderr. Browsers
+    // write a host's stderr to their own log.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("TABHAND_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let runtime = tokio::runtime::Runtime::new()?;
+    if host::is_browser_launch(&args) {
+        return runtime.block_on(host::run(&args));
+    }
+
+    let cli = Cli::parse();
+    match cli.command {
+        None => {
+            let identity = bridge::ServerIdentity {
+                name: cli.name,
+                folder: std::env::current_dir()
+                    .map_or_else(|_| String::new(), |d| d.to_string_lossy().into_owned()),
+                client: None,
+            };
+            runtime.block_on(mcp::serve(identity))
+        }
+        Some(Command::Install { extension_ids }) => install::install(&extension_ids),
+        Some(Command::Uninstall) => install::uninstall(),
+        Some(Command::Doctor) => {
+            if !runtime.block_on(install::doctor())? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Some(Command::Host) => runtime.block_on(host::run(&args)),
+    }
+}
