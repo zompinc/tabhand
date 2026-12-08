@@ -58,6 +58,9 @@ fn txt() -> Value {
 fn force() -> Value {
     json!({"type": "boolean", "description": "Dispatch even when another element covers the target"})
 }
+fn trusted() -> Value {
+    json!({"type": "boolean", "description": "Real input events the page can't tell from a person's, through the browser's debugger (Chromium only, top frame only; the user turns it on in tabhand's options). Use when a page ignores synthetic events."})
+}
 fn snap() -> Value {
     json!({"type": "boolean", "description": "Return snapshot after action"})
 }
@@ -269,6 +272,7 @@ fn build() -> Vec<ToolDef> {
                     "x": coord_x(), "y": coord_y(),
                     "doubleClick": boolean(),
                     "force": force(),
+                    "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
                 &[],
@@ -284,6 +288,7 @@ fn build() -> Vec<ToolDef> {
                     "uid": uid(), "selector": sel(),
                     "clearFirst": boolean(),
                     "submitKey": {"type": "string", "description": "Key after typing (Enter, Tab)"},
+                    "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
                 &["text"],
@@ -340,6 +345,7 @@ fn build() -> Vec<ToolDef> {
             schema: object(
                 with_action_options(json!({
                     "key": string(),
+                    "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
                 &["key"],
@@ -357,6 +363,7 @@ fn build() -> Vec<ToolDef> {
                     "uid": uid(), "selector": sel(), "text": txt(),
                     "x": coord_x(), "y": coord_y(),
                     "force": force(),
+                    "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
                 &[],
@@ -374,6 +381,7 @@ fn build() -> Vec<ToolDef> {
                     "fromUid": string(), "toUid": string(),
                     "fromSelector": string(), "toSelector": string(),
                     "force": force(),
+                    "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
                 &[],
@@ -399,6 +407,20 @@ fn build() -> Vec<ToolDef> {
                 &[],
             ),
             annotations: none.clone(),
+        },
+        ToolDef {
+            name: "screenshot",
+            description: "Capture the visible part of a tab as PNG, without bringing it forward.                 Pass uid or selector to scroll that element into view and capture it with                 padding, and scale to shrink the image. Needs trusted input and screenshots                 turned on in tabhand's options (Chromium), or every site allowed.",
+            schema: object(
+                json!({
+                    "uid": uid(), "selector": sel(),
+                    "padding": {"type": "number", "description": "CSS px kept around the element (default: 16, at most 200)"},
+                    "scale": {"type": "number", "description": "Shrink the PNG by this factor, 0.1 to 1 (default: 1)"},
+                    "tabId": tab(),
+                }),
+                &[],
+            ),
+            annotations: annotations(true),
         },
         ToolDef {
             name: "javascript_tool",
@@ -696,6 +718,8 @@ mod tests {
     }
 
     #[test]
+    // As upstream, but for screenshot, which is read-only here because it
+    // has no filePath to write to.
     fn read_only_tools_match_upstream() {
         let mut read_only: Vec<&str> = TOOLS
             .iter()
@@ -708,6 +732,7 @@ mod tests {
             [
                 "find",
                 "read_page",
+                "screenshot",
                 "snapshot",
                 "status",
                 "tabs_context",

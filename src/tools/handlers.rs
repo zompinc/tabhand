@@ -106,6 +106,11 @@ impl Tools {
                 Ok(text_result(sent, "window", Decoding::Containers))
             }
             "wait" => self.wait(ctx, args).await,
+            "screenshot" => {
+                let params = params::screenshot_params(args).map_err(input)?;
+                let sent = self.send(ctx, "screenshot", args, params, None).await;
+                Ok(screenshot_result(sent))
+            }
             _ => Err(ToolError::new(
                 "unknown_tool",
                 format!("Unknown tool: {tool}"),
@@ -701,6 +706,33 @@ fn parse_json(data: Option<&Value>) -> Option<Value> {
         Value::String(s) => serde_json::from_str(s).ok(),
         other => Some(other.clone()),
     }
+}
+
+/// The PNG as an image block, and what came with it (viewport, target, clip)
+/// as text and under `screenshot`.
+fn screenshot_result(sent: Result<Sent, ToolError>) -> CallToolResult {
+    let sent = match sent {
+        Err(e) => return simple_failure(&e),
+        Ok(sent) => sent,
+    };
+    let Some(Value::Object(mut details)) = parse_json(sent.reply.data.as_ref()) else {
+        return text_result(Ok(sent), "screenshot", Decoding::Containers);
+    };
+    let Some(Value::String(image)) = details.remove("image") else {
+        return simple_failure(&ToolError::new(
+            "malformed_response",
+            "The extension's screenshot reply has no image.",
+            "inspect_error",
+        ));
+    };
+    let details = Value::Object(details);
+    success(
+        vec![
+            ContentBlock::image(image, "image/png"),
+            text(details.to_string()),
+        ],
+        Map::from_iter([("screenshot".to_owned(), details)]),
+    )
 }
 
 /// A read's answer under `key`.
