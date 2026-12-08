@@ -35,26 +35,93 @@ pub struct ServerIdentity {
 }
 
 /// A failure a tool reports to the agent, with what to do about it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolError {
     /// Stable machine-readable code.
     pub code: String,
     /// What went wrong, for the agent and the user.
     pub message: String,
+    /// Whether the same call may work if made again unchanged.
+    pub retryable: bool,
     /// One of the recovery actions listed in `docs/design.md`.
     pub recovery_action: String,
+    /// The extension said the page was not showing when it answered.
+    #[serde(skip)]
+    pub page_hidden: bool,
 }
 
 impl ToolError {
-    /// Builds an error.
+    /// Builds an error that is not retryable.
     pub fn new(code: &str, message: impl Into<String>, recovery_action: &str) -> Self {
         Self {
             code: code.to_owned(),
             message: message.into(),
+            retryable: false,
             recovery_action: recovery_action.to_owned(),
+            page_hidden: false,
         }
     }
+
+    /// The same error, marked retryable.
+    #[must_use]
+    pub fn retryable(mut self) -> Self {
+        self.retryable = true;
+        self
+    }
+}
+
+/// What the extension answered to a request that succeeded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reply {
+    /// `data` as sent: usually a string holding JSON or prose, or absent.
+    /// Whether to parse it depends on the tool; see `tools::result`.
+    pub data: Option<Value>,
+    /// The browser tab id the extension resolved the request to, if any.
+    pub resolved_tab_id: Option<u64>,
+    /// The page said it was not showing when it answered.
+    pub page_hidden: bool,
+}
+
+/// Reads the extension's answer (the upstream `BridgeResponse` fields) into
+/// a [`Reply`] or the [`ToolError`] it reports.
+///
+/// # Errors
+///
+/// The extension's own failure, or `malformed_response` when the answer has
+/// no boolean `success`.
+pub fn decode_response(reply: &Value) -> Result<Reply, ToolError> {
+    let page_hidden = reply["pageVisibility"] == "hidden";
+    let Some(success) = reply["success"].as_bool() else {
+        return Err(ToolError::new(
+            "malformed_response",
+            "The extension replied, but the reply could not be read. The operation may              already have completed; inspect the browser state before retrying.",
+            "inspect_error",
+        ));
+    };
+    if success {
+        return Ok(Reply {
+            data: reply.get("data").filter(|d| !d.is_null()).cloned(),
+            resolved_tab_id: reply["resolvedTabId"].as_u64(),
+            page_hidden,
+        });
+    }
+    Err(ToolError {
+        code: reply["errorCode"]
+            .as_str()
+            .unwrap_or("extension_error")
+            .to_owned(),
+        message: reply["error"]
+            .as_str()
+            .unwrap_or("The browser extension failed.")
+            .to_owned(),
+        retryable: reply["retryable"].as_bool().unwrap_or(false),
+        recovery_action: reply["recoveryAction"]
+            .as_str()
+            .unwrap_or("inspect_error")
+            .to_owned(),
+        page_hidden,
+    })
 }
 
 struct HostConn {
@@ -69,6 +136,8 @@ struct HostConn {
 
 /// Every host this server is connected to, keyed by host pid.
 pub struct Bridge {
+    /// Where host records are read from; `None` for [`paths::hosts_dir`].
+    hosts_dir: Option<std::path::PathBuf>,
     identity: Mutex<ServerIdentity>,
     hosts: Mutex<HashMap<u32, Arc<HostConn>>>,
 }
@@ -81,6 +150,7 @@ impl Bridge {
     #[must_use]
     pub fn new(identity: ServerIdentity) -> Self {
         Self {
+            hosts_dir: None,
             identity: Mutex::new(identity),
             hosts: Mutex::new(HashMap::new()),
         }
@@ -95,7 +165,7 @@ impl Bridge {
     /// connections and records of hosts that have gone. Returns the connected
     /// hosts, sorted by handle.
     pub async fn refresh(&self) -> Vec<HostSummary> {
-        let records = read_records();
+        let records = read_records(self.hosts_dir.as_deref());
         let mut hosts = self.hosts.lock().await;
         hosts.retain(|_, h| h.alive.load(Ordering::Relaxed));
         for (path, record) in records {
@@ -187,7 +257,7 @@ impl Bridge {
         method: &str,
         params: Value,
         timeout: Duration,
-    ) -> Result<Value, ToolError> {
+    ) -> Result<Reply, ToolError> {
         let conn = {
             let hosts = self.hosts.lock().await;
             hosts
@@ -235,24 +305,21 @@ impl Bridge {
                 conn.pending.lock().await.remove(&id);
                 return Err(ToolError::new(
                     "timeout",
-                    format!("{handle} did not answer within {} s.", timeout.as_secs()),
+                    format!(
+                        "{handle} did not answer within {:.1} s. The operation may already                          have run; check the page before repeating it.",
+                        timeout.as_secs_f64()
+                    ),
                     "retry",
-                ));
+                )
+                .retryable());
             }
         };
-        if let Some(error) = reply.get("error") {
-            return Err(ToolError::new(
-                error["code"].as_str().unwrap_or("extension_error"),
-                error["message"].as_str().unwrap_or("The extension failed."),
-                error["recoveryAction"].as_str().unwrap_or("inspect_error"),
-            ));
-        }
-        Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+        decode_response(&reply)
     }
 }
 
-fn read_records() -> Vec<(std::path::PathBuf, HostRecord)> {
-    let Ok(dir) = paths::hosts_dir() else {
+fn read_records(dir: Option<&std::path::Path>) -> Vec<(std::path::PathBuf, HostRecord)> {
+    let Ok(dir) = dir.map_or_else(paths::hosts_dir, |d| Ok(d.to_owned())) else {
         return Vec::new();
     };
     let Ok(entries) = fs::read_dir(dir) else {
@@ -267,4 +334,183 @@ fn read_records() -> Vec<(std::path::PathBuf, HostRecord)> {
             Some((p, record))
         })
         .collect()
+}
+
+/// A fake host for tests: a real pipe or socket, and a record pointing at
+/// it, answering each request with what a closure returns.
+#[cfg(test)]
+pub mod testing {
+    use std::{
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex as StdMutex},
+    };
+
+    use serde_json::Value;
+
+    use interprocess::local_socket::traits::tokio::Listener as _;
+
+    use super::{Bridge, HostRecord, ServerIdentity, read_frame, write_frame};
+    use crate::ipc;
+
+    /// Answers `(method, params)` with the response fields.
+    pub type Handler = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
+
+    /// Every request a fake host received, in order.
+    pub type Log = Arc<StdMutex<Vec<(String, Value)>>>;
+
+    /// A fresh directory for host records.
+    pub fn records_dir() -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("tabhand-test-{}-{nanos:x}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A bridge that reads host records from `dir`.
+    pub fn bridge(dir: &Path) -> Bridge {
+        let mut bridge = Bridge::new(ServerIdentity {
+            name: Some("test".into()),
+            folder: String::new(),
+            client: None,
+        });
+        bridge.hosts_dir = Some(dir.to_owned());
+        bridge
+    }
+
+    /// Starts a host for profile `handle`, recorded in `dir` under `pid`.
+    pub fn fake_host(dir: &Path, pid: u32, handle: &str, handler: Handler) -> Log {
+        let endpoint = ipc::new_endpoint_name(dir);
+        let listener = ipc::listen(&endpoint).unwrap();
+        let record = HostRecord {
+            pid,
+            endpoint,
+            handle: handle.to_owned(),
+            browser: "chrome".into(),
+            browser_version: "1".into(),
+            profile_name: None,
+            extension_version: "0".into(),
+            host_version: "0".into(),
+        };
+        std::fs::write(
+            dir.join(format!("{pid}.json")),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        let log = Log::default();
+        let host_log = Arc::clone(&log);
+        tokio::spawn(async move {
+            while let Ok(conn) = listener.accept().await {
+                let (handler, log) = (Arc::clone(&handler), Arc::clone(&host_log));
+                tokio::spawn(async move {
+                    let _hello = read_frame(&mut &conn).await;
+                    let welcome = serde_json::json!({"type": "welcome"});
+                    write_frame(&mut &conn, &welcome).await.unwrap();
+                    while let Ok(Some(request)) = read_frame(&mut &conn).await {
+                        let method = request["method"].as_str().unwrap_or_default();
+                        log.lock()
+                            .unwrap()
+                            .push((method.to_owned(), request["params"].clone()));
+                        let mut response = handler(method, &request["params"]);
+                        response["type"] = "response".into();
+                        response["id"] = request["id"].clone();
+                        if write_frame(&mut &conn, &response).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        log
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn decodes_a_success() {
+        let reply = decode_response(&json!({
+            "success": true, "data": "{\"a\":1}", "resolvedTabId": 42, "pageVisibility": "hidden",
+        }))
+        .unwrap();
+        assert_eq!(
+            reply,
+            Reply {
+                data: Some(json!("{\"a\":1}")),
+                resolved_tab_id: Some(42),
+                page_hidden: true,
+            }
+        );
+        let bare = decode_response(&json!({"success": true, "data": null, "resolvedTabId": null}));
+        assert_eq!(bare, Ok(Reply::default()));
+    }
+
+    #[test]
+    fn decodes_a_failure() {
+        let error = decode_response(&json!({
+            "success": false, "error": "Covered", "errorCode": "target_covered",
+            "retryable": true, "recoveryAction": "retry",
+        }))
+        .unwrap_err();
+        assert_eq!(
+            (error.code.as_str(), error.message.as_str(), error.retryable),
+            ("target_covered", "Covered", true)
+        );
+        assert_eq!(error.recovery_action, "retry");
+        let bare = decode_response(&json!({"success": false})).unwrap_err();
+        assert_eq!(
+            (bare.code.as_str(), bare.recovery_action.as_str()),
+            ("extension_error", "inspect_error")
+        );
+        let malformed = decode_response(&json!({"result": {}})).unwrap_err();
+        assert_eq!(malformed.code, "malformed_response");
+    }
+
+    #[tokio::test]
+    async fn a_request_reaches_a_host_and_its_answer_is_decoded() {
+        let dir = testing::records_dir();
+        let log = testing::fake_host(
+            &dir,
+            1,
+            "b1",
+            Arc::new(|method, _| match method {
+                "snapshot" => json!({"success": true, "data": "tree", "resolvedTabId": 7}),
+                _ => json!({"success": false, "error": "Unknown action", "errorCode": "unknown"}),
+            }),
+        );
+        let bridge = testing::bridge(&dir);
+        assert_eq!(bridge.refresh().await.len(), 1);
+        let reply = bridge
+            .request(
+                "b1",
+                "snapshot",
+                json!({"maxNodes": 5}),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.data, Some(json!("tree")));
+        assert_eq!(reply.resolved_tab_id, Some(7));
+        let error = bridge
+            .request("b1", "nope", json!({}), Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "unknown");
+        let missing = bridge
+            .request("b2", "snapshot", json!({}), Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code, "browser_not_connected");
+        assert_eq!(
+            log.lock().unwrap()[0],
+            ("snapshot".to_owned(), json!({"maxNodes": 5}))
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
 }
