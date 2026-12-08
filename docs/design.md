@@ -25,7 +25,7 @@ MCP client --stdio--> tabhand (server)  ------------------^  (one per browser pr
 One Rust binary, `tabhand`, runs in three roles:
 
 - `tabhand` (no subcommand): the MCP server, started by an MCP client over stdio. One process per client session.
-- `tabhand host`: the native messaging host. The browser starts one for each profile whose extension calls `runtime.connectNative`. It relays between the extension and every server.
+- `tabhand host`: the native messaging host. The browser starts one for each profile whose extension calls `runtime.connectNative`. It relays between the extension and every server. A host manifest cannot pass arguments, so the binary recognises the arguments browsers start a host with (Chromium passes `chrome-extension://<id>/`, Firefox the manifest path and add-on ID) and runs as the host without the subcommand.
 - `tabhand install | uninstall | doctor`: registers the native host with each browser found (registry keys on Windows, manifest files on Linux and macOS), removes it, or checks the installation without changing it.
 
 ### Why native messaging and IPC instead of a WebSocket

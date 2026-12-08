@@ -1,23 +1,20 @@
 //! Build script: cargo runs it before compiling, like an `MSBuild` target that
 //! runs before compilation. It stamps the version from git, as
 //! `Nerdbank.GitVersioning` does for a .NET build, from `version.json`:
-//! `TABHAND_VERSION` (informational, with the commit) and
-//! `TABHAND_SIMPLE_VERSION` (dotted numbers, which browser manifests need).
+//! `TABHAND_VERSION`, the informational version with the commit.
 
 use std::process::Command;
 
 use nerdbank_gitversioning::{GitContext, GitEngine, VersionOracle};
 
 fn main() {
-    let (version, simple) = nbgv_version().unwrap_or_else(|reason| {
+    let version = nbgv_version().unwrap_or_else(|reason| {
         // Not worth failing a build over, but worth saying why it looks odd.
         println!("cargo:warning=falling back to git describe: {reason}");
-        let described = git(&["describe", "--tags", "--always", "--dirty"])
-            .unwrap_or_else(|| "0.0.0-unknown".to_owned());
-        (described, "0.0.0".to_owned())
+        git(&["describe", "--tags", "--always", "--dirty"])
+            .unwrap_or_else(|| "0.0.0-unknown".to_owned())
     });
     println!("cargo:rustc-env=TABHAND_VERSION={version}");
-    println!("cargo:rustc-env=TABHAND_SIMPLE_VERSION={simple}");
 
     println!("cargo:rerun-if-changed=version.json");
     // Rerun on a commit or checkout. In a worktree `.git` is a file, so ask
@@ -29,17 +26,14 @@ fn main() {
     }
 }
 
-/// The versions Nerdbank.GitVersioning calculates from `version.json` and the
+/// The version Nerdbank.GitVersioning calculates from `version.json` and the
 /// number of commits since it last changed.
-fn nbgv_version() -> Result<(String, String), String> {
+fn nbgv_version() -> Result<String, String> {
     let context = GitContext::create(".", None, GitEngine::ReadOnly)
         .map_err(|e| format!("opening the repository: {e}"))?;
     let oracle =
         VersionOracle::new(&context, None).map_err(|e| format!("calculating the version: {e}"))?;
-    Ok((
-        oracle.assembly_informational_version(),
-        oracle.simple_version().to_string(),
-    ))
+    Ok(oracle.assembly_informational_version())
 }
 
 fn git(args: &[&str]) -> Option<String> {

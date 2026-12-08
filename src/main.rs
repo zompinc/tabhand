@@ -53,7 +53,7 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TABHAND_LOG")
-                .unwrap_or_else(|_| "info".into()),
+                .unwrap_or_else(|_| "warn,tabhand=info".into()),
         )
         .init();
 

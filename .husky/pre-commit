@@ -11,8 +11,8 @@ fi
 
 [ -n "$staged" ] || exit 0
 
-# Prettier for JSON, Markdown and YAML. The lockfile is pnpm's own format.
-forPretty=$(echo "$staged" | grep -E -e "\.(json|md|ya?ml)$" | grep -v -e "^pnpm-lock\.yaml$" || true)
+# Prettier for JSON, Markdown, YAML and the extension's JavaScript, HTML and CSS. The lockfile is pnpm's own format.
+forPretty=$(echo "$staged" | grep -E -e "\.(json|md|ya?ml|m?js|html|css)$" | grep -v -e "^pnpm-lock\.yaml$" || true)
 if [ -n "$forPretty" ]; then
   pnpm exec prettier --check $forPretty
 fi
