@@ -1,0 +1,164 @@
+# tabhand design
+
+Status: draft for review. Nothing here is implemented yet.
+
+## Goal
+
+An agent works in the browser the user already runs, signed in, on Windows, Linux and macOS, through any MCP client. v1 covers Chromium browsers (Chrome, Edge, Brave) and Firefox.
+
+It follows [MCPSafari](https://github.com/Epistates/MCPSafari) (MIT) in what it offers and in its security posture, and reuses its extension code where the browser APIs allow. Its Swift server is macOS-only (Network.framework, CGEvent, Accessibility) and is not reused; the server is new, in Rust.
+
+What existing tools lack, and tabhand is for:
+
+- Default-deny per-site grants that the agent cannot give itself.
+- Firefox with the user's normal profile, without restarting it with automation flags.
+- Several agents sharing one browser, taking turns at the real keyboard and pointer.
+- Any MCP client, no account or cloud relay.
+
+## Architecture
+
+```text
+MCP client --stdio--> tabhand (server)  ----local IPC---->  tabhand host  <--native messaging-->  extension
+MCP client --stdio--> tabhand (server)  ------------------^  (one per browser profile, started by the browser)
+```
+
+One Rust binary, `tabhand`, runs in three roles:
+
+- `tabhand` (no subcommand): the MCP server, started by an MCP client over stdio. One process per client session.
+- `tabhand host`: the native messaging host. The browser starts one for each profile whose extension calls `runtime.connectNative`. It relays between the extension and every server.
+- `tabhand install | uninstall | doctor`: registers the native host with each browser found (registry keys on Windows, manifest files on Linux and macOS), removes it, or checks the installation without changing it.
+
+### Why native messaging and IPC instead of a WebSocket
+
+MCPSafari opens a loopback WebSocket and authenticates it with an HMAC challenge over a token file, which it needs because any web page can dial a loopback port and any local process can squat one. With native messaging the browser starts the host itself and only for the extension IDs listed in the host manifest, so there is no listening TCP port at all:
+
+- Host to server uses a Unix domain socket in a `0700` per-user runtime directory, or on Windows a named pipe with a DACL for the current user only, `PIPE_REJECT_REMOTE_CLIENTS`, and `FILE_FLAG_FIRST_PIPE_INSTANCE` so nothing can pre-create it.
+- The host listens and servers dial it. Each host writes a small record (pipe name, browser, profile label, pid) into the runtime directory; a server discovers hosts by reading it, and drops records whose pid is gone.
+- No token and no handshake crypto. The threat model already excludes code running as the user, and the OS enforces "only this user" on the socket and pipe.
+- An open native messaging port keeps a Chromium MV3 service worker alive (Chrome 105+), which a WebSocket did not reliably do before Chrome 116.
+
+Costs, and how they are handled:
+
+- Native messages from host to browser are capped at 1 MiB. Only `upload_file` and `drop_file` send that much toward the page; they are chunked. Extension to host (screenshots, snapshots) has a far larger limit.
+- Browsers installed as Snap or Flatpak on Linux run native hosts poorly or not at all (Snap Firefox needs the native messaging portal; Flatpak Chromium has no support). `doctor` detects these and says so. A loopback WebSocket with MCPSafari's handshake stays a possible fallback, not v1.
+- Every browser needs its own registration: Chrome, Edge, Brave, Chromium and Firefox each read a different registry key or directory. `install` handles the known ones and `doctor` lists what it found.
+
+### Extension
+
+One MV3 source tree, built into a Chromium package and a Firefox package that differ in the manifest and in a thin shim (`chrome.*` vs `browser.*`, service worker vs event page).
+
+- Language: plain JavaScript checked by `tsc --checkJs`, the way MCPSafari's is, so its files port with small diffs. TypeScript proper can come later.
+- Built with a small script (no bundler needed at first); output under `artifacts/`.
+- Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it.
+
+Ported from MCPSafari with little change: snapshot and element UIDs, targeting by UID, CSS, text or coordinates, React-aware form filling, shadow DOM and iframe routing, dialog interception, console capture, URL and field redaction, result size caps, and the checking of everything that comes back from the page world.
+
+Rewritten: the bridge (native port instead of WebSocket), website-access tracking (the browser answers this directly, see below), and screenshots.
+
+## Input
+
+Every interaction tool has two modes. Synthetic is the default; `trusted: true` asks for real input.
+
+|                            | Synthetic (default)                | `trusted: true` on Chromium                         | `trusted: true` on Firefox     |
+| -------------------------- | ---------------------------------- | --------------------------------------------------- | ------------------------------ |
+| How                        | DOM events from the content script | CDP `Input.dispatch*` through `chrome.debugger`     | Native OS input                |
+| `isTrusted`                | false                              | true                                                | true                           |
+| Needs the browser in front | No                                 | No                                                  | Yes, and the user idle for 5 s |
+| Moves the user's pointer   | No                                 | No                                                  | Yes                            |
+| Visible sign               | None                               | "started debugging this browser" bar while attached | The pointer moving             |
+
+- Synthetic input covers most forms and buttons. Trusted input is for pages that check `isTrusted`, real `:hover`, and keyboard shortcuts.
+- On Chromium the debugger attaches to one tab only for the call that needs it and detaches after 30 s without use, so the bar shows only while trusted input or network capture is in use. Closing the bar detaches; the tool reports `ask_user`.
+- `debugger` is an optional permission, requested from the extension's options page when the user turns trusted input on. A fresh install cannot use it.
+- Firefox has no `debugger` API, so trusted input there goes through the OS, as MCPSafari does on macOS:
+  - Windows: `SendInput`; idle from `GetLastInputInfo`; locked session refused.
+  - macOS: `CGEvent`; idle from `CGEventSourceSecondsSinceLastEventType`; needs Accessibility permission. Designed for, but untested: there is no Mac to test on.
+  - Linux X11: XTest; idle from the XScreenSaver extension.
+  - Linux Wayland: not in v1. It needs the RemoteDesktop portal (libei), which asks the user each session. `doctor` reports it.
+  - Page coordinates map to the screen through `window.mozInnerScreenX/Y` and `devicePixelRatio`. Before posting, the server checks that the browser window is in front and that the target point lies in it.
+  - One cross-process lock (a file lock in the runtime directory) so two servers never drive the pointer or keyboard at once; 30 s wait, then a retryable `native_input_busy`. Typing stops if the user moves the mouse.
+  - The same refusal list for shortcuts that close, quit, switch windows or lock the session.
+
+## Website access
+
+- The manifest asks for no host permissions; `<all_urls>` is listed only under `optional_host_permissions`. A site is granted with `permissions.request` from the toolbar popup, which needs a user click. The agent cannot grant one: a call on an ungranted site fails with `recoveryAction: ask_user`, and the toolbar badge shows "!" on that tab.
+- The browser enforces this, not our bookkeeping: without the host permission, `scripting.executeScript` fails and, without the `tabs` permission, `tabs.query` returns no URL or title for that tab. So tabs on ungranted sites are listed by handle only, for free. (MCPSafari has to track this itself because Safari answers `permissions.contains` from the manifest.)
+- `chrome.debugger` is not limited by host permissions, so the extension checks the grant itself before every CDP call, detaches when a debugged tab navigates to an ungranted origin, and ignores CDP events from ungranted frames.
+- Always refused, granted or not: browser-internal pages (`chrome://`, `edge://`, `about:`, `moz-extension://`, `chrome-extension://`), the extension stores, the browsers' password and settings pages, and `file:` URLs unless the user turns them on.
+- A grant can be "always" or "this session". The popup lists grants and revokes them.
+
+## Threat model
+
+In scope:
+
+- A web page, a remote host or another user's process getting tabhand to act or to return data without a grant.
+- Reaching a site, tab or browser-internal page the user has not allowed.
+- Secrets in tool results past the redaction rules (ported from MCPSafari: password and card fields, secret-named URL parameters, userinfo).
+- Prompt injection from page content. MCPSafari puts it out of scope; it is the main real-world risk of acting in signed-in sessions, so tabhand limits what an injected instruction can do even though it cannot stop one being read:
+  - Navigation (`navigate`, `tabs_create`) only to granted origins by default, so text read on one site cannot be sent to another in a URL. An options switch allows navigation anywhere, with a warning. Links a granted page itself follows are the site's behaviour and are allowed.
+  - `javascript_tool` is off by default. Arbitrary script in a signed-in page can read anything and `fetch` anywhere; the user turns it on per profile.
+  - No tool reads cookie values, saved passwords, autofill data, history or bookmarks. `clear_cookies` only returns a count.
+  - The agent cannot change grants or settings; only a click in the extension's UI does.
+  - A visible "agent active" badge on tabs an agent is using, and a popup button that disconnects every server for this browser profile until the user reconnects them.
+
+Out of scope:
+
+- Code already running as the user. It can drive the browser itself.
+- What the MCP client and its model provider do with tool results.
+- A site misbehaving after the user granted it.
+
+## Several agents
+
+- Each server introduces itself to every host with its `--name`, working folder and MCP client name; the popup lists connections by that label.
+- Tab handles carry the profile, such as `b2t41` (host 2, tab 41), so an agent can work in a second profile.
+- A tab an agent opens belongs to it; `close_tab` refuses others. On Chromium each agent's tabs go into a tab group named after it. Firefox's tab group API is newer; whether it is usable from an extension in current releases is to be verified.
+- Mutating calls from one server run one at a time; read-only calls run alongside. Across servers, only trusted input on Firefox (the real pointer and keyboard) is serialised.
+
+## Tools
+
+The MCP tool names and shapes follow MCPSafari, so agent instructions written for it carry over. Every result has structured content and a `recoveryAction` on failure.
+
+| Group       | Tools                                                                                                                   | Notes                                                                                                                                                |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Diagnostics | `status`                                                                                                                | Hosts found, browsers, profiles, versions                                                                                                            |
+| Tabs        | `tabs_context`, `tabs_create`, `close_tab`, `select_tab`                                                                | Ungranted tabs listed by handle only                                                                                                                 |
+| Navigation  | `navigate`                                                                                                              | Granted origins only, by default                                                                                                                     |
+| Reading     | `read_page`, `snapshot`, `find`                                                                                         | Redaction as MCPSafari                                                                                                                               |
+| Interaction | `click`, `type_text`, `form_input`, `select_option`, `scroll`, `press_key`, `hover`, `drag`, `upload_file`, `drop_file` | `trusted: true` instead of MCPSafari's `native: true`                                                                                                |
+| Dialogs     | `handle_dialog`                                                                                                         |                                                                                                                                                      |
+| Screenshots | `screenshot`                                                                                                            | `tabs.captureVisibleTab`; CDP capture for background tabs when trusted input is on. Saved to a file path by default rather than returned as an image |
+| JavaScript  | `javascript_tool`                                                                                                       | Off by default                                                                                                                                       |
+| Debugging   | `read_console`, `read_network`                                                                                          | On Chromium with the debugger on, network records include status and headers (with secret headers redacted)                                          |
+| Window      | `resize_window`                                                                                                         |                                                                                                                                                      |
+| Cookies     | `clear_cookies`                                                                                                         | Optional `cookies` permission                                                                                                                        |
+| Utility     | `run_steps`, `wait`                                                                                                     |                                                                                                                                                      |
+
+## Server
+
+- Rust, edition 2024, pinned toolchain, lints and versioning per Zomp conventions. Version from git (`nerdbank-gitversioning`), shown by `tabhand --version`, `status` and the popup.
+- MCP via the official Rust SDK (`rmcp`), stdio transport. Async on `tokio`.
+- IPC via the `interprocess` crate (named pipes and Unix sockets) unless it cannot set the pipe DACL, in which case `windows` directly.
+- Native input via the `windows`, `core-graphics` and `x11rb` crates directly rather than `enigo`, because the idle, focus and lock checks need the same platform APIs anyway.
+
+## Testing
+
+- Rust unit tests beside the code; integration tests that run a server against a fake host over a real pipe or socket.
+- Extension logic that does not need a browser (redaction, targeting, snapshot shaping) tested under Node.
+- End-to-end on this Windows PC with Chrome, Edge and Firefox, driven through a real MCP client against a local test page set.
+- CI: Windows and Linux builds and tests; macOS build only. Linux end-to-end under Xvfb with Chromium and Firefox.
+- What only a person can check (debugger bar, idle wait, grant prompts) goes in `docs/manual-tests.md`.
+
+## Milestones
+
+1. Skeleton: Rust workspace, `install`/`doctor` for Chrome, Edge and Firefox on Windows, native host relaying to one server, extension that connects and answers `status` and `tabs_context`.
+1. Port the reading and synthetic interaction tools from MCPSafari; grants and the popup.
+1. Chromium trusted input, screenshots, console and network through CDP.
+1. Several agents: discovery of several hosts, tab ownership, tab groups.
+1. Firefox native input on Windows, then Linux X11; macOS build.
+1. CI, release packaging per OS, store listings.
+
+## Open questions
+
+- Store publishing accounts (Chrome Web Store, Edge, AMO) and under which publisher name.
+- Whether `file:` access and "navigate anywhere" belong in v1 at all.
+- Firefox tab groups from extensions; Firefox event-page lifetime with an open native port (believed to stay alive; to verify).
