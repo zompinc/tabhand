@@ -20,6 +20,7 @@ async function handleNavigate(params) {
     switch (action) {
         case "goto":
             if (!params.url) throw new Error("URL required for 'goto' action");
+            ensureNavigationAllowed(params.url);
             const gotoComplete = waitForTabLoad(tabId, beforeTab);
             await browser.tabs.update(tabId, { url: params.url });
             tab = await gotoComplete;
@@ -76,7 +77,7 @@ async function handleNavigate(params) {
 function describeLanding(tab) {
     if (siteIsGranted(tab.url)) return `${redactUrlSecrets(tab.url)} (${tab.title || ""})`;
     const origin = originOfUrl(tab.url);
-    return `${origin ? `${origin} ` : ""}(URL and title withheld: MCPSafari hasn't confirmed access to this site)`;
+    return `${origin ? `${origin} ` : ""}(URL and title withheld: the user hasn't allowed tabhand on this site)`;
 }
 
 // How long a page load is given to finish, for `navigate` and for the load an

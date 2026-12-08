@@ -108,7 +108,7 @@ async function capturePageContext(tabId) {
         });
         return results[0]?.result || {};
     } catch (err) {
-        console.warn("[MCPSafari] Screenshot context unavailable:", err);
+        console.warn("[tabhand] Screenshot context unavailable:", err);
         return {};
     }
 }

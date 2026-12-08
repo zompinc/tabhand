@@ -379,7 +379,7 @@
 
     window.addEventListener("message", (event) => {
         const message = event.data;
-        if (event.source !== window || message?.source !== "MCPSafariContent") return;
+        if (event.source !== window || message?.source !== "tabhandContent") return;
         if (message.type !== "start_trace" && message.type !== "stop_trace") return;
 
         try {
@@ -388,13 +388,13 @@
                 : window.__mcpStopTrace(message.params || {});
 
             window.postMessage({
-                source: "MCPSafariPage",
+                source: "tabhandPage",
                 id: message.id,
                 data,
             }, "*");
         } catch (err) {
             window.postMessage({
-                source: "MCPSafariPage",
+                source: "tabhandPage",
                 id: message.id,
                 error: String(err.message || err),
             }, "*");

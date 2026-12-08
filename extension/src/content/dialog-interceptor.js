@@ -30,7 +30,7 @@
     // that sends it itself gets native dialogs, as with nothing armed, and no
     // more. The listener goes in the capture phase at document_start, ahead of
     // any listener the page could add to stop it.
-    const DIALOG_ANSWERED = "MCPSafariDialogAnswered";
+    const DIALOG_ANSWERED = "tabhandDialogAnswered";
 
     // A cut that ends between the halves of a surrogate pair leaves text that
     // is not valid Unicode. This file also runs in the page's world, which cannot
@@ -117,7 +117,7 @@
     window.addEventListener(DIALOG_ANSWERED, restore, true);
 
     // The content scripts' namespace exists only in their isolated world.
-    const content = window.__mcpSafari;
+    const content = window.__tabhand;
     if (content) {
         content.loaded.add("dialog");
         Object.assign(content, { armIsolatedDialog: arm, takeIsolatedDialog: takeAnswered });
@@ -149,9 +149,9 @@
     window.__mcpGetPendingDialogs = () => capturedDialogs.map((dialog) => ({ ...dialog }));
     window.addEventListener("message", (event) => {
         const message = event.data;
-        if (event.source !== window || message?.source !== "MCPSafariContent" || message.type !== "handle_dialog") return;
+        if (event.source !== window || message?.source !== "tabhandContent" || message.type !== "handle_dialog") return;
         window.postMessage({
-            source: "MCPSafariPage", id: message.id,
+            source: "tabhandPage", id: message.id,
             data: window.__mcpHandleDialog(message.params || {}),
         }, "*");
     });

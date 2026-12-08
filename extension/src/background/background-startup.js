@@ -1,0 +1,119 @@
+"use strict";
+
+// Resolving the tab a call means, browser event listeners, the popup's
+// messages, and startup. Loaded last because this is the file that runs things.
+// Adapted from MCPSafari's background.js.
+
+// The tab this server pinned with select_tab, else the tab the user is looking
+// at. A pinned tab that is gone is an error the caller has to hear about:
+// falling back to the user's tab would act on a page nobody chose.
+async function getActiveTabId(serverKey) {
+    const pin = await currentPin(serverKey);
+    if (pin) {
+        try {
+            const tab = await withDeadline(browser.tabs.get(pin.tabId), TAB_LISTING_TIMEOUT_MS);
+            return tab.id;
+        } catch (err) {
+            if (await tabIsGone(pin.tabId)) {
+                pinnedTabs.delete(serverKey);
+                persistPinnedTabs();
+                throw tabClosedError(pin.tabId);
+            }
+            throw err;
+        }
+    }
+    return userActiveTabId();
+}
+
+async function userActiveTabId() {
+    const tabs = await withDeadline(
+        browser.tabs.query({ active: true, lastFocusedWindow: true }),
+        TAB_LISTING_TIMEOUT_MS,
+    );
+    if (tabs.length === 0) throw new Error("No active tab found");
+    return windowShowingTab(tabs).id;
+}
+
+browser.tabs.onRemoved.addListener((tabId) => {
+    tabsAwaitingAccess.delete(tabId);
+    pageVisibilityReports.delete(tabId);
+    forgetAgentTab(tabId);
+});
+
+browser.tabs.onCreated.addListener((tab) => {
+    sessionRestored.then(() => {
+        if (tab && claimAgentWindowTab(tab.windowId)) recordAgentTab(tab.id);
+    });
+});
+
+// The site that was waiting isn't this tab's any more.
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url) clearAwaitingAccess(tabId);
+});
+
+browser.permissions.onAdded.addListener(async () => {
+    await loadGrantedOrigins();
+    clearAwaitingGranted();
+});
+browser.permissions.onRemoved.addListener(() => loadGrantedOrigins());
+
+browser.storage.onChanged.addListener((_changes, area) => {
+    if (area === "local") loadSettings();
+});
+
+// --- The popup -------------------------------------------------------------
+
+// Only the extension's own pages may ask these. A content script can message
+// the background from any page, and has no business reading which agents are
+// connected or cutting them off.
+function fromExtensionPage(sender) {
+    return Boolean(sender) && typeof sender.url === "string" && sender.url.startsWith(browser.runtime.getURL(""));
+}
+
+// What the popup shows for the tab in front: its site and whether it is granted.
+async function describeActiveTab() {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return { origin: null, granted: false, restricted: false, awaiting: false };
+    // Opening the popup grants activeTab, so the URL is known here even for an
+    // ungranted site. That temporary grant is never treated as the user's.
+    return {
+        tabId: tab.id,
+        pattern: originOfUrl(tab.url) ? patternForOrigin(originOfUrl(tab.url)) : null,
+        origin: originOfUrl(tab.url),
+        granted: originGranted(originOfUrl(tab.url)),
+        restricted: isRestrictedUrl(tab.url) || !/^https?:/i.test(tab.url ?? ""),
+        awaiting: tabsAwaitingAccess.has(tab.id),
+    };
+}
+
+browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || typeof message !== "object") return false;
+    if (message.type === "contentReady") return false;
+    if (!fromExtensionPage(sender)) return false;
+    switch (message.type) {
+        case "getState":
+            describeActiveTab().then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
+            return true;
+        case "reconnect":
+            reconnectToHost().then(() => sendResponse({ ok: true }));
+            return true;
+        case "disconnectAll":
+            disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
+            sendResponse({ ok: true });
+            return false;
+        default:
+            return false;
+    }
+});
+
+// --- Startup ---------------------------------------------------------------
+
+const RECONNECT_ALARM = "tabhand-reconnect";
+
+browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === RECONNECT_ALARM) connectToHost();
+});
+browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+
+const sessionRestored = restoreSessionState();
+sessionRestored.then(() => connectToHost());

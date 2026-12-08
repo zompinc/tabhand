@@ -9,7 +9,7 @@
     // script finds the content script missing, so each guards itself. This
     // one owns the namespace the others hang off, and publishes it only once
     // it is complete, so a half-loaded core is never taken for a whole one.
-    if (window.__mcpSafari) return;
+    if (window.__tabhand) return;
 
     // UID counter for element references
     let uidCounter = 0;
@@ -279,7 +279,7 @@
 
             function onMessage(event) {
                 const message = event.data;
-                if (event.source !== window || message?.source !== "MCPSafariPage") return;
+                if (event.source !== window || message?.source !== "tabhandPage") return;
                 if (message.id !== id) return;
                 clearTimeout(timer);
                 window.removeEventListener("message", onMessage);
@@ -296,7 +296,7 @@
 
             window.addEventListener("message", onMessage);
             window.postMessage({
-                source: "MCPSafariContent",
+                source: "tabhandContent",
                 id,
                 type,
                 params,
@@ -318,7 +318,7 @@
         return key;
     }
 
-    window.__mcpSafari = Object.assign(
+    window.__tabhand = Object.assign(
         { loaded: new Set(["core"]) },
         { assertPageFocused, clipText, currentFrameId, dragEvent, escapeCssString, eventInit, firesKeypress, getElementByUid, getUid, keyboardEvent, keyCode, mouseEvent, nextRequestId, pointerEvent, requestMainWorld, setFrameId, toolError }
     );

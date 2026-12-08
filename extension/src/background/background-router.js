@@ -33,17 +33,15 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["tabs_create", (params, serverPort) => handleTabsCreate(params, serverPort)],
     ["tabs_close", (params, serverPort) => handleTabsClose(params, serverPort)],
     ["select_tab", (params, serverPort) => handleSelectTab(params, serverPort)],
-    ["identify", (params, serverPort) => handleIdentify(params, serverPort)],
     // The server's check that the extension still answers, after a call timed out.
     ["ping", () => "pong"],
     ["navigate", (params) => handleNavigate(params)],
-    ["native_type_text", (params) => handleNativeTypeText(params)],
-    ["native_press_key", (params) => handleNativePressKey(params)],
-    ["native_pointer", (params) => handleNativePointer(params)],
     ["screenshot", (params) => handleScreenshot(params)],
-    ["javascript_tool", (params) => handleJavaScript(params)],
+    ["javascript_tool", (params) => {
+        if (!settings.allowJavascript) throw javascriptDisabledError();
+        return handleJavaScript(params);
+    }],
     ["resize_window", (params) => handleResizeWindow(params)],
-    ["clear_cookies", (params) => handleClearCookies(params)],
 ]));
 
 // Answered by the content script under the same name. `dispatchToContent`
@@ -300,7 +298,7 @@ function redactResult(action, data) {
 // `select_tab` demand a tab by name: closing whatever happens to be in front
 // because the caller left it out would be the wrong default. The others have
 // no target tab to resolve.
-const TAB_FREE_ACTIONS = new Set(["identify", "ping", "tabs_query", "tabs_create", "tabs_close", "select_tab", "clear_cookies"]);
+const TAB_FREE_ACTIONS = new Set(["ping", "tabs_query", "tabs_create", "tabs_close", "select_tab"]);
 
 function actsOnATab(action) {
     return !TAB_FREE_ACTIONS.has(action)

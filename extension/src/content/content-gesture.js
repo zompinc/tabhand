@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__mcpSafari;
+    const mcp = window.__tabhand;
     if (!mcp || mcp.loaded.has("gesture")) return;
     mcp.loaded.add("gesture");
     const { aimPoint, allRoots, assertPageFocused, assertReachable, deepActiveElement, dragEvent, elementAtPoint, firesKeypress, keyboardEvent, keyCode, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;

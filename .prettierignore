@@ -1,2 +1,3 @@
 pnpm-lock.yaml
-/extension/src/upstream/
+/extension/src/background/
+/extension/src/content/

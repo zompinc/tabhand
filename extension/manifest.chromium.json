@@ -5,8 +5,57 @@
   "version": "0.0.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuEKYP4NTivPCcWx2SPyfH1ibAElG0RsW5FpAraj3fJRMoinOILJNg7e1VcbApSeED+EM5my8yyFuKocwpYYPgB5Pxm7i6o/CGGbVVHJ7PkXgFSL3HmhbSYLnRW+K5wMl2UUGwOMazROEoEZVejUY6IhOTFoobcA5fuoCFt4HQ3jQ/AkLH28EGxYTkN1SDLwnqRaABAsQ0mzwG/lNbCgOffTEuR+60tzZrwCtBfjkwOwhnRjY5ZLNjVn0GmGlRrlcROI6nd9p0k4aeli/MEj6FM1eHneSimLtbWQu6urY1RcDCkmJA5ja6kP7UWg/VzcqInBrtNOGlcblz5wIS27kTwIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["nativeMessaging", "alarms", "storage", "activeTab"],
+  "permissions": [
+    "nativeMessaging",
+    "alarms",
+    "storage",
+    "activeTab",
+    "scripting",
+    "webNavigation"
+  ],
   "optional_host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_popup": "popup.html", "default_title": "tabhand" }
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "tabhand"
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "trace-interceptor.js",
+        "dialog-interceptor.js",
+        "console-interceptor.js",
+        "network-interceptor.js",
+        "file-drop.js"
+      ],
+      "matches": ["<all_urls>"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
+    },
+    {
+      "js": [
+        "browser-shim.js",
+        "content-core.js",
+        "content-snapshot.js",
+        "content-target.js",
+        "content-input.js",
+        "content-gesture.js",
+        "dialog-interceptor.js",
+        "content-io.js",
+        "content.js"
+      ],
+      "matches": ["<all_urls>"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  }
 }

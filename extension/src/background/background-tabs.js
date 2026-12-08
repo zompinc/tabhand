@@ -1,6 +1,6 @@
 "use strict";
 
-// Tab and window tools, plus the native-input handlers that foreground a tab.
+// Tab and window tools. Adapted from MCPSafari's background-tabs.js.
 
 // --- Tab Handlers ----------------------------------------------------
 
@@ -123,53 +123,26 @@ function redactQueryParameters(tail) {
 
 // --- What a tab may say about itself ---------------------------------
 
-// Safari hands the tabs API a URL and title for every tab, including those on
-// sites the user never granted, which reads as browsing history. A tab whose
-// site is not known to be granted still appears, so its id stays usable, but
-// without the URL and title, and says why.
-//
-// "Known" is deliberately narrow, because the alternative to knowing is probing
-// and a probe on an undecided site raises Safari's dialog: see `grantedOrigins`.
-// A site is known once a page there has loaded or a call has reached it. One
-// whose tabs haven't loaded since, such as tabs Safari restored without loading,
-// is reported as not granted even if the user granted it. The hint says so, because after a reinstall every allowed site
-// reads this way until a page there loads or a call runs there, and "not
-// granted" sent agents to ask for access the user had already given.
+// A tab on a site the user has not granted is listed without its URL and
+// title, so the listing is not a browsing history. Its id stays usable, and
+// the hint says what to ask the user for.
 const NOT_GRANTED_HINT =
-    "URL and title withheld: MCPSafari hasn't confirmed access to this site. "
-    + "A call on this tab works if the user has allowed the site, and later listings then show its URL and title. "
-    + "If not, the call fails with permission_required, and the user can allow the site "
-    + "from the MCPSafari button in Safari's toolbar.";
+    "URL and title withheld: the user hasn't allowed tabhand on this site. A call on this tab fails "
+    + "with permission_required until they allow it from the tabhand button in the browser's toolbar.";
 
 function siteIsGranted(url) {
-    // Nothing behind an about: page can be granted, and nothing in one is private.
-    if (typeof url === "string" && /^about:/i.test(url)) return true;
-    const origin = originOfUrl(url);
-    return origin !== null && grantedOrigins.has(origin);
+    if (typeof url === "string" && /^about:blank$/i.test(url)) return true;
+    return originGranted(originOfUrl(url));
 }
 
 function tabAccessFields(url) {
+    if (isRestrictedUrl(url)) return { access: "restricted" };
     return siteIsGranted(url)
         ? { access: "granted" }
         : { access: "not_granted", accessHint: NOT_GRANTED_HINT };
 }
 
-/**
- * The access fields for a tab the caller has just opened on a URL they chose.
- *
- * Reported from what is known, a tab opened on a site the user allowed long ago
- * came back not granted, without its title, and agents stopped to ask for access
- * they already had (#169). The caller opened the tab to use it, so Safari is
- * asked now. On a site the user hasn't decided, that raises the question their
- * next call would, and costs up to the probe's deadline. A refusal leaves the tab
- * as it was: created, and described as not granted.
- */
-async function confirmedAccessFields(tabId, url) {
-    if (!siteIsGranted(url) && originOfUrl(url) !== null) {
-        try {
-            await ensureTabAccess(tabId);
-        } catch (_) { /* not confirmed, so described as not granted */ }
-    }
+async function confirmedAccessFields(_tabId, url) {
     return tabAccessFields(url);
 }
 
@@ -287,7 +260,7 @@ async function createTabInNewWindow(url) {
     // such window nothing is recorded, and close_tab refuses the tab.
     if (reported !== null) awaitAgentWindowTab(reported);
     throw new Error(
-        "Safari opened a new window but didn't make clear which tab is in it, so no tab is "
+        "The browser opened a new window but didn't make clear which tab is in it, so no tab is "
         + "returned rather than a guess. Call tabs_context and look for the tab in a window of its own. "
         + "If close_tab later refuses that tab, ask the user to close the window."
     );
@@ -364,6 +337,7 @@ function sameAddress(a, b) {
 }
 
 async function handleTabsCreate(params, serverPort) {
+    ensureNavigationAllowed(params.url);
     let created;
     if (params.newWindow === true) {
         created = await createTabInNewWindow(params.url);
@@ -499,6 +473,40 @@ function uniqueTabs(tabs) {
     return tabs.filter((tab) => !seen.has(tab.id) && seen.add(tab.id));
 }
 
+function persistPinnedTabs() {
+    writeStorage("session", { pinnedTabs: Object.fromEntries(pinnedTabs) });
+}
+
+function recordAgentTab(tabId) {
+    if (!Number.isInteger(tabId) || agentTabs.has(tabId)) return;
+    agentTabs.add(tabId);
+    persistAgentTabs();
+}
+
+function forgetAgentTab(tabId) {
+    if (agentTabs.delete(tabId)) persistAgentTabs();
+}
+
+function persistAgentTabs() {
+    writeStorage("session", { agentTabs: [...agentTabs] });
+}
+
+async function restoreSessionState() {
+    // Pins and agent tabs last one browser session: a tab id from an earlier
+    // session could name one of the user's tabs.
+    try {
+        const data = await browser.storage.session.get(["pinnedTabs", "agentTabs"]);
+        const pins = data.pinnedTabs && typeof data.pinnedTabs === "object" ? data.pinnedTabs : {};
+        for (const [key, pin] of Object.entries(pins)) {
+            if (pin && Number.isInteger(pin.tabId)) pinnedTabs.set(key, { tabId: pin.tabId, run: key });
+        }
+        const open = new Set((await browser.tabs.query({})).map((tab) => tab.id));
+        const stored = Array.isArray(data.agentTabs) ? data.agentTabs : [];
+        for (const tabId of stored) if (open.has(tabId)) agentTabs.add(tabId);
+    } catch (_) { /* nothing to restore */ }
+    await Promise.all([loadGrantedOrigins(), loadSettings()]);
+}
+
 // Activating a tab does not mean it is still the one showing a moment later:
 // the user can click another, and a capture or a native keystroke then reaches
 // the wrong page. So the claim is checked against the window, which is the only
@@ -519,27 +527,6 @@ async function assertTabShowing(tabId, windowId, purpose) {
     throw error;
 }
 
-async function focusTabForNativeInput(tabIdParam) {
-    const tabId = tabIdParam;
-    // Native input needs the page anyway, and this ran before any gating, so a
-    // blocked tab spent the whole bridge timeout here and then blamed the bridge.
-    await ensureTabAccess(tabId);
-    const tab = await browser.tabs.get(tabId);
-    await browser.tabs.update(tabId, { active: true });
-    await browser.windows.update(tab.windowId, { focused: true });
-    await delay(100);
-    await assertTabShowing(tabId, tab.windowId, "native input");
-    return tabId;
-}
-
-// Native input works in screen coordinates, and captureVisibleTab captures the
-// top-level viewport. A subframe measures elements in its own viewport and
-// cannot reach a cross-origin parent's offset, so a subframe target would
-// produce a confidently wrong click or crop. Refusing beats guessing.
-const NATIVE_INPUT_TOP_FRAME_ONLY =
-    "A native click, hover or drag reaches the top frame only, and this element is inside an iframe. " +
-    "Omit native to use the synthetic path, which works in every frame.";
-
 const SCREENSHOT_TOP_FRAME_ONLY =
     "Screenshot crops the top-level viewport, and this element is inside an iframe, " +
     "so its position does not map onto the captured image. Capture without uid or selector.";
@@ -548,7 +535,7 @@ const SCREENSHOT_TOP_FRAME_ONLY =
 // the top frame alone, so a drag that named an iframe only by its far end went
 // there and failed as `stale_uid`, a uid the top frame never minted. Ends in two
 // frames get the refusal a synthetic drag between them does.
-function requireTopFrameTarget(params, reason = NATIVE_INPUT_TOP_FRAME_ONLY) {
+function requireTopFrameTarget(params, reason) {
     const frame = frameOfTarget(params);
     if (frame) {
         const error = new Error(reason);
@@ -565,219 +552,3 @@ function requireTopFrameTarget(params, reason = NATIVE_INPUT_TOP_FRAME_ONLY) {
 // title, which Safari shows as the window's, and a digest of the tab's address
 // without its fragment, so a secret in the address never crosses the bridge.
 // An older server ignores them.
-async function sha256Hex(text) {
-    const digest = await crypto.subtle.digest("SHA-256", utf8(text));
-    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-// What the server needs to find the tab's window through Accessibility: its
-// size, and the title and address of the tab showing in it.
-async function nativeTargetFor(tabId) {
-    const tab = await browser.tabs.get(tabId);
-    const win = await browser.windows.get(tab.windowId);
-    return {
-        left: win.left,
-        top: win.top,
-        width: win.width,
-        height: win.height,
-        title: tab.title || "",
-        urlDigest: tab.url ? await sha256Hex(tab.url.split("#")[0]) : "",
-    };
-}
-
-async function withNativeTarget(tabId, prepare) {
-    try {
-        return await prepare();
-    } catch (err) {
-        if (err && err.code === "native_input_focus_failed") {
-            try {
-                err.details = { nativeTarget: await nativeTargetFor(tabId) };
-            } catch (_) { /* the refusal stands as it was */ }
-        }
-        throw err;
-    }
-}
-
-// Typing needs no position, only the keyboard on the field, so unlike the
-// pointer it reaches a field in any frame.
-async function handleNativeTypeText(params) {
-    const tabId = await focusTabForNativeInput(params.tabId);
-    await withNativeTarget(tabId, () => prepareNativeTyping(tabId, params));
-    return "Safari is ready for native input";
-}
-
-async function handleNativePressKey(params) {
-    requireTopFrameTarget(params);
-    const tabId = await focusTabForNativeInput(params.tabId);
-    await withNativeTarget(tabId, () => sendToContentScript(tabId, {
-        action: "prepare_native_key",
-        params,
-    }));
-    return "Safari is ready for native input";
-}
-
-// The points come with the window they're in, which the server finds through
-// Accessibility to place them on screen and to check that nothing else is on
-// top of them. Without it the server can only use the points' own guess.
-async function handleNativePointer(params) {
-    requireTopFrameTarget(params);
-    const tabId = await focusTabForNativeInput(params.tabId);
-    const points = await withNativeTarget(tabId, () => sendToContentScript(tabId, {
-        action: "native_pointer_points",
-        params,
-    }));
-    let nativeTarget = null;
-    try {
-        nativeTarget = await nativeTargetFor(tabId);
-    } catch (_) { /* the server falls back to the points' own guess */ }
-    return { ...points, nativeTarget };
-}
-
-// Object keys are strings, so ports come back as text and are turned into
-// numbers again on restore.
-function persistPinnedTabs() {
-    writeStorage("session", { pinnedTabs: Object.fromEntries(pinnedTabs) });
-}
-
-function recordAgentTab(tabId) {
-    if (!Number.isInteger(tabId) || agentTabs.has(tabId)) return;
-    agentTabs.add(tabId);
-    persistAgentTabs();
-}
-
-function forgetAgentTab(tabId) {
-    if (agentTabs.delete(tabId)) persistAgentTabs();
-}
-
-function persistAgentTabs() {
-    writeStorage("session", { agentTabs: [...agentTabs] });
-}
-
-// True only while a read that outran its deadline is still in flight. Writing
-// then would replace the stored set with the part loaded so far.
-let grantedOriginsReadPending = false;
-
-function persistGrantedOrigins() {
-    if (grantedOriginsReadPending) return;
-    writeStorage("local", { grantedOrigins: [...grantedOrigins].filter((origin) => !privateOnlyOrigins.has(origin)) });
-}
-
-// Runs before the bridge connects, so it is ahead of the first `tabs_query`
-// unless storage is slow. Storage gets the same short deadline as a probe; past
-// it startup goes on with what is loaded, the rest of the stored origins read
-// as not granted, and the read is merged in whenever it does arrive. The stored
-// ones go first in the merge: they are older than anything learned meanwhile.
-async function loadGrantedOrigins() {
-    const refused = new Set();
-    refusalsDuringLoads.add(refused);
-    const read = (async () => {
-        try {
-            if (!browser.storage || !browser.storage.local) return;
-            const data = await browser.storage.local.get("grantedOrigins");
-            if (!Array.isArray(data.grantedOrigins)) return;
-            // What was refused while this was out stays refused, and the stored
-            // copy is rewritten without it so a restart does not bring it back.
-            const stored = data.grantedOrigins.filter((origin) => typeof origin === "string");
-            const live = stored.filter((origin) => !refused.has(origin));
-            // A site stored before was learned outside a private window, even
-            // if a private window reached it first since this read began.
-            for (const origin of live) privateOnlyOrigins.delete(origin);
-            const merged = new Set([...live, ...grantedOrigins]);
-            grantedOrigins.clear();
-            for (const origin of [...merged].slice(-MAX_GRANTED_ORIGINS)) grantedOrigins.add(origin);
-            if (live.length < stored.length) persistGrantedOrigins();
-        } catch (_) { /* ignore */ } finally {
-            refusalsDuringLoads.delete(refused);
-        }
-    })();
-    try {
-        await withDeadline(read, PERMISSION_PROBE_TIMEOUT_MS);
-    } catch (_) {
-        // DeadlineExceeded: the read carries on and merges when it lands, and
-        // what was learned in the meantime is written back then.
-        grantedOriginsReadPending = true;
-        read.then(() => {
-            grantedOriginsReadPending = false;
-            persistGrantedOrigins();
-        });
-    }
-}
-
-async function restoreSessionState() {
-    // Restore manually added ports (persists across Safari restarts)
-    try {
-        if (browser.storage && browser.storage.local) {
-            const data = await browser.storage.local.get("manualPorts");
-            if (data.manualPorts && Array.isArray(data.manualPorts)) {
-                for (const port of data.manualPorts) {
-                    ensurePort(port, true);
-                }
-            }
-        }
-    } catch (_) { /* ignore */ }
-
-    // Restore pinned tabs (session-only, lost on Safari restart). A pin whose
-    // tab has gone is dropped, and the stored copy is rewritten without it. Which
-    // server run a pin belongs to is not checked here: this runs beside the read
-    // of the tokens, so the port's token may not be in yet. It is checked when a
-    // call arrives (`currentPin`), by which time a connection exists.
-    try {
-        if (browser.storage && browser.storage.session) {
-            const data = await browser.storage.session.get("pinnedTabs");
-            const stored = data.pinnedTabs && typeof data.pinnedTabs === "object" ? data.pinnedTabs : {};
-            let dropped = false;
-            for (const [key, pin] of Object.entries(stored)) {
-                const port = Number(key);
-                try {
-                    const tabId = pin && pin.tabId;
-                    const run = pin && pin.run;
-                    if (!Number.isInteger(port) || !Number.isInteger(tabId)) throw new Error("not a pin");
-                    if (run !== null && typeof run !== "string") throw new Error("not a pin");
-                    // Startup waits on this before it connects to any server, and
-                    // a tab parked on Safari's dialog never answers. A tab that is
-                    // parked is a tab that exists, so the pin is kept.
-                    try {
-                        await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS);
-                    } catch (err) {
-                        if (!(err instanceof DeadlineExceeded)) throw err;
-                    }
-                    pinnedTabs.set(port, { tabId, run });
-                } catch {
-                    dropped = true;
-                }
-            }
-            if (dropped) persistPinnedTabs();
-        }
-    } catch (_) { /* ignore */ }
-
-    // Restore the tabs agents opened, session-only like the pins: a tab's id
-    // lasts one browser session, and after a restart a kept one could name one
-    // of the user's tabs. One that closed while this page was suspended is
-    // dropped. A listing that doesn't answer in time drops nothing, as a pin's
-    // lookup doesn't.
-    try {
-        if (browser.storage && browser.storage.session) {
-            const data = await browser.storage.session.get("agentTabs");
-            const stored = Array.isArray(data.agentTabs) ? data.agentTabs : [];
-            let open = null;
-            if (stored.length > 0) {
-                try {
-                    const tabs = await withDeadline(browser.tabs.query({}), PERMISSION_PROBE_TIMEOUT_MS);
-                    open = new Set(tabs.map((tab) => tab.id));
-                } catch (_) { /* kept as stored */ }
-            }
-            const kept = stored.filter((tabId) => Number.isInteger(tabId) && (open === null || open.has(tabId)));
-            for (const tabId of kept) agentTabs.add(tabId);
-            if (kept.length < stored.length) persistAgentTabs();
-        }
-    } catch (_) { /* ignore */ }
-
-    // Sites found reachable on an earlier run. Without them every restart, and
-    // every suspension of the background page, would describe each tab as not
-    // granted until a call had touched its site again.
-    await loadGrantedOrigins();
-
-    // No ports are created here beyond the ones added by hand. The others come
-    // from `ensurePortsForKnownTokens`, one for each token a server has written.
-}
-

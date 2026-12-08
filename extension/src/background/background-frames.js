@@ -30,7 +30,7 @@ async function listFrames(tabId) {
         const frames = await browser.webNavigation.getAllFrames({ tabId });
         if (frames && frames.length > 0) return { frames: parentsFirst(frames), enumerated: true };
     } catch (err) {
-        console.warn("[MCPSafari] Frame enumeration failed:", err);
+        console.warn("[tabhand] Frame enumeration failed:", err);
     }
     return { frames: [{ frameId: 0, parentFrameId: -1, url: "" }], enumerated: false };
 }
@@ -292,66 +292,6 @@ async function dispatchToContent(action, params, message) {
     return sendToContentScript(params.tabId, payload, 0);
 }
 
-// Native typing focuses the field it names in the frame that holds it. With
-// none named it types into whatever holds the keyboard; when that is inside an
-// iframe, the top frame sees only the iframe, or, behind a closed shadow root,
-// only the element hosting it. The frames are then asked in turn, and the one
-// whose own document holds the keyboard answers for it.
-async function prepareNativeTyping(tabId, params) {
-    const message = { action: "prepare_native_input", params };
-    const frame = frameOfTarget(params);
-    if (frame !== null) return sendToContentScript(tabId, message, frame);
-    if (params.selector) return sendToFirstMatchingFrame(tabId, message);
-
-    let topRefusal;
-    try {
-        return await sendToContentScript(tabId, message, 0);
-    } catch (err) {
-        if (err.code !== "focus_elsewhere" && err.code !== "unsupported_native_target") throw err;
-        topRefusal = err;
-    }
-
-    const { frames, enumerated } = await listFrames(tabId);
-    const unreachable = enumerated ? [] : [{ ...FRAME_ENUMERATION_FAILED }];
-    for (const child of frames) {
-        if (child.frameId === 0) continue;
-        try {
-            return await sendToContentScript(tabId, message, child.frameId);
-        } catch (err) {
-            if (err.code === "focus_elsewhere") continue;
-            if (["unsupported_native_target", "native_input_focus_failed", "target_not_found"].includes(err.code)) throw err;
-            unreachable.push(unreachableFrame(child));
-        }
-    }
-    if (topRefusal.code !== "focus_elsewhere") throw topRefusal;
-    throw focusedFrameUnknownError(unreachable);
-}
-
-// The top frame's focus is on a frame, and no frame that answered holds the
-// keyboard: it is in one that cannot be asked, or nowhere in the page.
-function focusedFrameUnknownError(unreachable) {
-    if (unreachable.length > 0) {
-        const origins = [...new Set(unreachable.map((frame) => frame.origin).filter(Boolean))];
-        const error = new Error(
-            "The keyboard is inside an iframe MCPSafari cannot reach"
-            + (origins.length > 0 ? ` (${origins.join(", ")})` : "")
-            + ", so it cannot tell whether a text field there holds it, and typed nothing. "
-            + "MCPSafari reaches such an iframe once the user allows it on that website."
-        );
-        error.code = "unsupported_native_target";
-        error.retryable = false;
-        error.recoveryAction = "ask_user";
-        return error;
-    }
-    const error = new Error(
-        "The page's focus is on an iframe, but no frame in it holds the keyboard, so typing would go to "
-        + "whatever does: Safari's address bar or find bar, or another window. Click the field, then retry."
-    );
-    error.code = "native_input_focus_failed";
-    error.retryable = true;
-    error.recoveryAction = "retry";
-    return error;
-}
 
 // The frame a call's uids name, or null when it names none. A drag names two
 // elements, by either end, and one gesture cannot cross from one document into
@@ -506,7 +446,7 @@ async function holdsStaleContentScript(tabId, frameId) {
     try {
         const [frame] = await browser.scripting.executeScript({
             target: { tabId, frameIds: [frameId] },
-            func: () => Boolean(window.__mcpSafari),
+            func: () => Boolean(window.__tabhand),
         });
         return frame?.result === true;
     } catch (_) {
@@ -547,6 +487,7 @@ function unpackReply(response, message) {
 // interceptor is the page world's, loaded here too for the dialogs that
 // javascript_tool's code opens in this world.
 const CONTENT_SCRIPT_FILES = [
+    "browser-shim.js",
     "content-core.js",
     "content-snapshot.js",
     "content-target.js",
@@ -580,7 +521,7 @@ async function injectContentScripts(tabId) {
         });
         await delay(100);
     } catch (err) {
-        console.warn("[MCPSafari] Failed to inject content scripts:", err);
+        console.warn("[tabhand] Failed to inject content scripts:", err);
         throw new Error(
             `Cannot inject content scripts into this tab: ${err.message}`
         );

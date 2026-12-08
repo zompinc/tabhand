@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__mcpSafari;
+    const mcp = window.__tabhand;
     if (!mcp || mcp.loaded.has("snapshot")) return;
     mcp.loaded.add("snapshot");
     const { clipText, escapeCssString, getUid } = mcp;
