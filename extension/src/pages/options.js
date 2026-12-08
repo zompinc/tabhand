@@ -16,6 +16,26 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
+  const trusted = document.getElementById("trustedInput");
+  if (!debuggerOptional()) {
+    document.getElementById("trustedRow").hidden = true;
+    document.getElementById("trustedNote").hidden = true;
+  } else {
+    trusted.checked = await api.permissions.contains({
+      permissions: ["debugger"],
+    });
+    // Requested from this click, which is the user gesture the browser needs.
+    trusted.onchange = async () => {
+      if (trusted.checked) {
+        trusted.checked = await api.permissions.request({
+          permissions: ["debugger"],
+        });
+      } else {
+        await api.permissions.remove({ permissions: ["debugger"] });
+      }
+    };
+  }
+
   const origins = await allowedSites();
   const list = document.getElementById("sites");
   list.replaceChildren(
@@ -38,6 +58,12 @@ async function render() {
     li.textContent = "None";
     list.append(li);
   }
+}
+
+// Firefox has no debugger API, so the switch is Chromium's only.
+function debuggerOptional() {
+  const optional = api.runtime.getManifest().optional_permissions ?? [];
+  return optional.includes("debugger");
 }
 
 document.getElementById("allowAll").onclick = async () => {

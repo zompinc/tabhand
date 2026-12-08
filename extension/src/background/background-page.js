@@ -14,6 +14,12 @@ async function handleScreenshot(params) {
     await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
 
+    // Through the debugger when the user turned it on: it captures a tab in
+    // the background as it is, without bringing it forward.
+    if (await debuggerPermitted()) return trustedScreenshot(params, tabId, tab);
+    // Chromium's captureVisibleTab needs every site granted, not just this one.
+    if (!allSitesGranted && typeof browser.debugger !== "undefined") throw trustedUnavailableError();
+
     // captureVisibleTab captures the active tab in a window, so a tab in the
     // background is brought forward for the capture, and the tab that was
     // showing is put back afterwards rather than left hidden behind it.

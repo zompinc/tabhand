@@ -286,6 +286,10 @@
             y: window.screenY + (window.outerHeight - window.innerHeight) + cssY,
             pageX: cssX + window.scrollX,
             pageY: cssY + window.scrollY,
+            // The viewport point itself, which is what tabhand's trusted input
+            // (CDP Input.dispatchMouseEvent) aims at.
+            viewportX: cssX,
+            viewportY: cssY,
         });
         const checked = (css) => {
             if (!Number.isFinite(css.x) || !Number.isFinite(css.y)
