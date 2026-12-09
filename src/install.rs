@@ -301,16 +301,30 @@ pub async fn doctor() -> Result<bool> {
         ok = false;
         println!("[fail] no browser has the native host registered: run `tabhand install`");
     }
+    // A Snap browser can't start native hosts. When a non-Snap build is
+    // installed beside it (Mozilla's deb or tarball), that one works, so the
+    // Snap is only mentioned.
     #[cfg(target_os = "linux")]
-    for (what, path) in [
-        ("Snap Firefox", "/snap/bin/firefox"),
-        ("Snap Chromium", "/snap/bin/chromium"),
+    for (what, path, others) in [
+        (
+            "Snap Firefox",
+            "/snap/bin/firefox",
+            &["/usr/lib/firefox/firefox", "/opt/firefox/firefox"][..],
+        ),
+        ("Snap Chromium", "/snap/bin/chromium", &[][..]),
     ] {
-        if Path::new(path).exists() {
-            println!(
+        if !Path::new(path).exists() {
+            continue;
+        }
+        match others.iter().find(|p| Path::new(p).exists()) {
+            Some(other) => println!(
+                "[--]   {what} is installed too; it can't start native hosts, so use the one \
+                 at {other}"
+            ),
+            None => println!(
                 "[warn] {what} found: Snap browsers may not start native hosts; a .deb or \
                  vendor build works"
-            );
+            ),
         }
     }
 
