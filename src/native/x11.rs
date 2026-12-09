@@ -92,19 +92,24 @@ fn connect() -> Result<Display> {
 }
 
 /// Why native input can't run here, if it can't.
+///
+/// Wayland shows in the environment of a program started in the session,
+/// but a client started with only `DISPLAY` set (over ssh, from cron or a
+/// service) sees none of it and would reach Xwayland, where `XTest` input never
+/// gets to native Wayland windows. Xwayland names itself with its `XWAYLAND`
+/// extension, so the X server is asked as well.
 pub fn unavailable() -> Option<String> {
-    let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
+    const WAYLAND: &str = "This is a Wayland session, which lets no program send input to another without asking the user each time, and tabhand doesn't support that yet.";
+    let wayland_env = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
         || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if wayland {
-        return Some(
-            "This is a Wayland session, which lets no program send input to another without asking the user each time, and tabhand doesn't support that yet."
-                .to_owned(),
-        );
+    if wayland_env {
+        return Some(WAYLAND.to_owned());
     }
-    if with(|_| Ok(())).is_none() {
-        return Some("Couldn't connect to the X display (is DISPLAY set?).".to_owned());
+    match with(|d| Ok(d.conn.query_extension(b"XWAYLAND")?.reply()?.present)) {
+        None => Some("Couldn't connect to the X display (is DISPLAY set?).".to_owned()),
+        Some(true) => Some(WAYLAND.to_owned()),
+        Some(false) => None,
     }
-    None
 }
 
 /// The process that started `pid`, from `/proc`.
