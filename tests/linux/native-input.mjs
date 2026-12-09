@@ -11,6 +11,10 @@ import { spawn } from "node:child_process";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/trusted.html";
+// With EXPECT_REFUSED set to an error code (run while a screen locker holds the
+// keyboard), every trusted call must fail with that code and the page must see
+// nothing typed.
+const EXPECT_REFUSED = process.env.EXPECT_REFUSED;
 
 const child = spawn(exe, ["--name", "native-input-e2e"], {
   stdio: ["pipe", "pipe", "inherit"],
@@ -108,6 +112,30 @@ async function trusted(name, args) {
     if (!r.error || !waitable || Date.now() > deadline) return r;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+}
+
+if (EXPECT_REFUSED) {
+  for (const [name, args] of [
+    ["type_text", { selector: "#t", text: "secret" }],
+    ["press_key", { key: "Enter" }],
+    ["click", { selector: "#b" }],
+  ]) {
+    const r = await trusted(name, args);
+    check(
+      `${name} is refused while locked`,
+      r.code === EXPECT_REFUSED,
+      `${r.code} ${r.text}`,
+    );
+  }
+  const page = await tool("snapshot", { tabId });
+  check(
+    "nothing reached the page",
+    // A mouseover can be the earlier run's pointer, left where it hovered.
+    !/secret|click trusted|keydown/.test(page.text),
+    page.text.slice(0, 400),
+  );
+  await tool("close_tab", { tabId });
+  finish();
 }
 
 const clicked = await trusted("click", { selector: "#b" });

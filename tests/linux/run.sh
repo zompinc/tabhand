@@ -35,6 +35,21 @@ for _ in $(seq 1 60); do
 done
 status=0
 node "$T/native-input.mjs" /usr/local/bin/tabhand || status=$?
+# Locked: grab-lock.py grabs the keyboard and pointer as a screen locker
+# does, and drives no screen saver extension, like xfce4-screensaver.
+if [ "$status" -eq 0 ]; then
+  python3 "$T/grab-lock.py" >/tmp/lock.log 2>&1 &
+  LOCK=$!
+  for _ in $(seq 1 50); do grep -q locked /tmp/lock.log && break; sleep 0.1; done
+  if grep -q locked /tmp/lock.log; then
+    EXPECT_REFUSED=native_input_grabbed node "$T/native-input.mjs" /usr/local/bin/tabhand || status=$?
+  else
+    echo "FAIL the stand-in locker didn't lock:"
+    cat /tmp/lock.log
+    status=1
+  fi
+  kill "$LOCK" 2>/dev/null || true
+fi
 kill "$ADDON" 2>/dev/null || true
 if [ "$status" -ne 0 ]; then
   for log in /tmp/addon.log /tmp/firefox.log; do echo "--- $log"; tail -20 "$log"; done

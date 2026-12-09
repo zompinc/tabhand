@@ -23,7 +23,7 @@ RUN apt-get update \
  && echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list \
  && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
  && apt-get update \
- && apt-get install -y --no-install-recommends firefox xvfb openbox nodejs python3 \
+ && apt-get install -y --no-install-recommends firefox xvfb openbox nodejs python3 python3-xlib \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -m tester
 COPY --from=build /src/target/release/tabhand /usr/local/bin/tabhand
