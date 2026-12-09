@@ -1,7 +1,6 @@
 // The options page: the riskier switches (off by default), a name for this
 // profile, and the list of allowed sites.
 
-const api = globalThis.browser;
 const SWITCHES = [
   "allowNavigateAnywhere",
   "allowJavascript",
@@ -11,12 +10,14 @@ const SWITCHES = [
 async function render() {
   const stored = await api.storage.local.get([...SWITCHES, "profileName"]);
   for (const key of SWITCHES) {
-    const box = document.getElementById(key);
+    const box = /** @type {HTMLInputElement} */ (document.getElementById(key));
     box.checked = stored[key] === true;
     box.onchange = () => api.storage.local.set({ [key]: box.checked });
   }
-  const name = document.getElementById("profileName");
-  name.value = stored.profileName ?? "";
+  const name = /** @type {HTMLInputElement} */ (
+    document.getElementById("profileName")
+  );
+  name.value = String(stored.profileName ?? "");
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 

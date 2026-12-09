@@ -37,7 +37,8 @@ async function groupAgentTab(tabId, owner) {
                 return;
             }
             const groupId = await browser.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
-            await browser.tabGroups.update(groupId, { title: label, color: groupColor(label) });
+            // The API's color type is an enum, which plain JavaScript can't name.
+            await browser.tabGroups.update(groupId, { title: label, color: /** @type {any} */ (groupColor(label)) });
         })(), GROUP_DEADLINE_MS);
     } catch (_) { /* the tab stays ungrouped */ }
 }

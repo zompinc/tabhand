@@ -249,7 +249,8 @@ const EXPECTED_GRANT_MS = 5 * 60_000;
 
 async function expectGrants(patterns) {
     const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
-    const expected = { ...(stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    /** @type {Record<string, number>} */
+    const expected = { .../** @type {object} */ (stored[EXPECTED_GRANTS_KEY] ?? {}) };
     const until = Date.now() + EXPECTED_GRANT_MS;
     for (const pattern of patterns) {
         if (typeof pattern === "string") expected[pattern] = until;

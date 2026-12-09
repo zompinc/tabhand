@@ -367,7 +367,7 @@ async function waitForTabLoad(
                 // Nothing was ever seen of this tab, so there is nothing to
                 // answer from: the dialog is the reason, as everywhere else.
                 else if (lastSeen) resolve(lastSeen);
-                else reject(permissionRequiredError(null, true));
+                else reject(permissionRequiredError(null));
             }
         };
 

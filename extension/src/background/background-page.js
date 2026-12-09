@@ -150,6 +150,7 @@ async function cropAndScalePng(base64, crop, scale) {
 // Viewport, scale, visibility, and focus at capture time. Safari does not
 // repaint an occluded page, so a capture of a hidden page can predate the last
 // action, and it does not match :focus while its window is not key.
+/** @returns {Promise<{devicePixelRatio?: number, [key: string]: any}>} */
 async function capturePageContext(tabId) {
     try {
         const results = await browser.scripting.executeScript({

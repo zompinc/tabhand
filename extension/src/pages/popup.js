@@ -1,8 +1,6 @@
 // The toolbar popup: connection state, the grant for the site in front, and the
 // connected agents. Granting needs this click: the agent can't grant a site.
 
-const api = globalThis.browser;
-
 function serverLabel(s) {
   const folder = s.folder ?? "";
   const leaf = folder.split(/[\\/]/).filter(Boolean).pop() ?? "";
