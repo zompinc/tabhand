@@ -6,7 +6,10 @@ T=/opt/tabhand/tests
 SCALE="${SCALE:-1}"
 export DISPLAY=:99
 # -s 0: no screen saver, which native input would read as a locked screen.
-Xvfb :99 -screen 0 1600x1000x24 -s 0 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+# XVFB_ARGS adds arguments, such as -extension MIT-SCREEN-SAVER to check that
+# trusted input refuses an X server without it.
+# shellcheck disable=SC2086
+Xvfb :99 -screen 0 1600x1000x24 -s 0 -nolisten tcp ${XVFB_ARGS:-} >/tmp/xvfb.log 2>&1 &
 while [ ! -e /tmp/.X11-unix/X99 ]; do sleep 0.1; done
 openbox >/tmp/openbox.log 2>&1 &
 

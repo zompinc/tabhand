@@ -3,7 +3,8 @@
 # Build and run from the repo root:
 #   podman build -f tests/linux/Dockerfile -t tabhand-linux-e2e .
 #   podman run --rm tabhand-linux-e2e
-# SCALE=2 (podman run -e SCALE=2 ...) runs it at twice the pixel density.
+# SCALE=2 (podman run -e SCALE=2 ...) runs it at twice the pixel density, and
+# XVFB_ARGS passes more arguments to Xvfb.
 
 # Pinned to the toolchain in rust-toolchain.toml.
 FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:6a8589f7477584a6dc4e8a573a3469fd8ce973e6c8124089da5bf37820d1c780 AS build

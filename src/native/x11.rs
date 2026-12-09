@@ -105,11 +105,26 @@ pub fn unavailable() -> Option<String> {
     if wayland_env {
         return Some(WAYLAND.to_owned());
     }
-    match with(|d| Ok(d.conn.query_extension(b"XWAYLAND")?.reply()?.present)) {
-        None => Some("Couldn't connect to the X display (is DISPLAY set?).".to_owned()),
-        Some(true) => Some(WAYLAND.to_owned()),
-        Some(false) => None,
+    let present = |name: &[u8]| with(|d| Ok(d.conn.query_extension(name)?.reply()?.present));
+    match present(b"XWAYLAND") {
+        None => return Some("Couldn't connect to the X display (is DISPLAY set?).".to_owned()),
+        Some(true) => return Some(WAYLAND.to_owned()),
+        Some(false) => {}
     }
+    // Without these, input can't be sent, or the idle and lock checks could
+    // never pass and the call would wait for an idle user forever.
+    for (name, need) in [
+        (&b"XTEST"[..], "XTest, which sends the input"),
+        (
+            &b"MIT-SCREEN-SAVER"[..],
+            "the screen saver extension, which says whether the user is idle or the screen is locked",
+        ),
+    ] {
+        if present(name) != Some(true) {
+            return Some(format!("This X server lacks {need}."));
+        }
+    }
+    None
 }
 
 /// The process that started `pid`, from `/proc`.
