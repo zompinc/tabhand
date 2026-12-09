@@ -57,7 +57,18 @@ function background() {
 }
 
 const stamped = version();
-const joined = `"use strict";\n${background()}`;
+const testOrigins = process.env.TABHAND_TEST_ORIGINS?.split(",") ?? [];
+let joined = `"use strict";\n${background()}`;
+if (testOrigins.length > 0) {
+  // The test build also counts them as chosen through tabhand
+  // (`effectiveGrants`), which an install-time grant alone is not.
+  const empty = "const TEST_GRANTS = [];";
+  if (!joined.includes(empty)) throw new Error(`no "${empty}" to fill in`);
+  joined = joined.replace(
+    empty,
+    `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
+  );
+}
 for (const target of ["chromium", "firefox"]) {
   const out = join(root, "artifacts", "extension", target);
   rmSync(out, { recursive: true, force: true });
@@ -71,8 +82,8 @@ for (const target of ["chromium", "firefox"]) {
   manifest.version = stamped;
   // For automated tests only: origins granted at install, so a test browser
   // needs no click in the popup. Never set for a build anyone installs.
-  if (process.env.TABHAND_TEST_ORIGINS) {
-    manifest.host_permissions = process.env.TABHAND_TEST_ORIGINS.split(",");
+  if (testOrigins.length > 0) {
+    manifest.host_permissions = testOrigins;
     manifest.name += " (test build)";
   }
   writeFileSync(

@@ -74,15 +74,13 @@ async function render() {
     (state.hostVersion ? `, host ${state.hostVersion}` : "");
 }
 
-// Must run straight from the click: browsers only show the permission prompt
-// in response to a user gesture.
 async function grant(pattern) {
-  await api.permissions.request({ origins: [pattern] });
+  await allowSites([pattern]);
   render();
 }
 
 async function revoke(pattern) {
-  await api.permissions.remove({ origins: [pattern] });
+  await disallowSites([pattern]);
   render();
 }
 

@@ -16,7 +16,7 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
-  const { origins = [] } = await api.permissions.getAll();
+  const origins = await allowedSites();
   const list = document.getElementById("sites");
   list.replaceChildren(
     ...origins.map((pattern) => {
@@ -26,7 +26,7 @@ async function render() {
       const remove = document.createElement("button");
       remove.textContent = "Remove";
       remove.onclick = async () => {
-        await api.permissions.remove({ origins: [pattern] });
+        await disallowSites([pattern]);
         render();
       };
       li.append(" ", remove);
@@ -41,12 +41,13 @@ async function render() {
 }
 
 document.getElementById("allowAll").onclick = async () => {
-  await api.permissions.request({ origins: ["<all_urls>"] });
+  await allowSites(["<all_urls>"]);
   render();
 };
 document.getElementById("removeAll").onclick = async () => {
-  const { origins = [] } = await api.permissions.getAll();
-  if (origins.length > 0) await api.permissions.remove({ origins });
+  await disallowSites([
+    ...new Set([...(await chosenGrants()), ...(await allowedSites())]),
+  ]);
   render();
 };
 

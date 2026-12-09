@@ -55,10 +55,26 @@ browser.permissions.onAdded.addListener(async () => {
     await loadGrantedOrigins();
     clearAwaitingGranted();
 });
-browser.permissions.onRemoved.addListener(() => loadGrantedOrigins());
+// A grant the user takes back in the browser's own settings is forgotten here
+// too, so turning it on again there doesn't quietly restore it.
+browser.permissions.onRemoved.addListener(async (removed) => {
+    const origins = removed?.origins ?? [];
+    if (origins.length > 0) {
+        const stored = await browser.storage.local.get(USER_GRANTS_KEY);
+        const chosen = Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+        const kept = chosen.filter((pattern) => !origins.includes(pattern));
+        if (kept.length !== chosen.length) await browser.storage.local.set({ [USER_GRANTS_KEY]: kept });
+    }
+    await loadGrantedOrigins();
+});
 
-browser.storage.onChanged.addListener((_changes, area) => {
-    if (area === "local") loadSettings();
+browser.storage.onChanged.addListener(async (changes, area) => {
+    if (area !== "local") return;
+    loadSettings();
+    if (changes[USER_GRANTS_KEY]) {
+        await loadGrantedOrigins();
+        clearAwaitingGranted();
+    }
 });
 
 // --- The popup -------------------------------------------------------------
@@ -93,6 +109,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
         case "getState":
             describeActiveTab().then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
+            return true;
+        case "getGrants":
+            effectiveGrants().then((grants) => sendResponse({ grants }));
             return true;
         case "reconnect":
             reconnectToHost().then(() => sendResponse({ ok: true }));

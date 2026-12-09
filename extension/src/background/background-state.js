@@ -192,9 +192,14 @@ async function originOfTab(tabId) {
 }
 
 /**
- * What the user has granted, read from the browser (`permissions.getAll`) at
- * startup and whenever a grant is added or removed, so a listing of many tabs
- * needs no call per tab. Match patterns name a scheme and host and ignore the
+ * What the user has granted, read at startup and whenever a grant changes, so a
+ * listing of many tabs needs no call per tab. A site counts only when the user
+ * allowed it through tabhand's own popup or options page (USER_GRANTS_KEY) and
+ * the browser grants it too. The browser's grant alone is not enough: Firefox
+ * turns on an extension's optional host permissions without asking (it did so
+ * for a temporary add-on in Firefox 161, "Access your data for all websites"),
+ * and either browser lets the user flip them in its own settings, which no
+ * one reading tabhand's popup would take for a grant to agents. Match patterns name a scheme and host and ignore the
  * port, as the browser does: `https://example.com/*`, or `https://*.example.com/*`
  * for a domain and its subdomains. `allSitesGranted` is set when the user
  * granted every site at once.
@@ -216,15 +221,30 @@ function patternForOrigin(origin) {
     return `${url.protocol}//${url.hostname}/*`;
 }
 
-async function loadGrantedOrigins() {
-    const all = await browser.permissions.getAll();
-    // `getAll` also lists the content scripts' `<all_urls>` match, which grants
-    // nothing while the user hasn't, so each pattern is confirmed with
-    // `contains`, which answers for what was granted (measured in Edge 158).
+// The storage key of the patterns the user allowed through tabhand's pages
+// (pages/grants.js writes it).
+const USER_GRANTS_KEY = "userGrants";
+// Patterns a test build treats as allowed through tabhand; filled in by
+// scripts/build-extension.mjs only when TABHAND_TEST_ORIGINS is set.
+const TEST_GRANTS = [];
+
+/** The patterns in force: chosen through tabhand and granted by the browser. */
+async function effectiveGrants() {
+    const stored = await browser.storage.local.get(USER_GRANTS_KEY);
+    const chosen = Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+    // `contains` answers for what was granted. `getAll` is not used: it also
+    // lists the content scripts' `<all_urls>` match, which grants nothing while
+    // the user hasn't (measured in Edge 158).
     const confirmed = [];
-    for (const pattern of all.origins ?? []) {
+    for (const pattern of new Set([...chosen, ...TEST_GRANTS])) {
+        if (typeof pattern !== "string") continue;
         if (await browser.permissions.contains({ origins: [pattern] })) confirmed.push(pattern);
     }
+    return confirmed;
+}
+
+async function loadGrantedOrigins() {
+    const confirmed = await effectiveGrants();
     grantedPatterns.length = 0;
     allSitesGranted = false;
     for (const pattern of confirmed) {
