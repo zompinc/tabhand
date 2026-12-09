@@ -296,6 +296,11 @@ mod tests {
                     "data": json!([{"id": 42, "active": true}, {"id": 7, "access": "not_granted"}]).to_string(),
                 }),
                 "select_tab" => json!({"success": true, "data": json!({"id": tab}).to_string()}),
+                "tabs_create" => json!({
+                    "success": true,
+                    "data": json!({"id": 99, "newWindow": true}).to_string(),
+                    "resolvedTabId": tab,
+                }),
                 "click" => json!({"success": true, "data": "Clicked", "resolvedTabId": tab}),
                 "wait" => json!({"success": true, "data": "Found", "resolvedTabId": tab}),
                 "snapshot" => {
@@ -335,6 +340,28 @@ mod tests {
             json!({"text": "Done", "timeout": 10.0, "tabId": 42})
         );
         assert_eq!(log[2].1, json!({"tabId": 42}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_tab_named_for_its_window_is_not_reported_as_the_one_acted_on() {
+        let dir = testing::records_dir();
+        let _log = testing::fake_host(&dir, 1, "b1", extension());
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let result = tools
+            .call(
+                "tabs_create",
+                args(&json!({"tabId": "b1t42", "newWindow": true})),
+            )
+            .await;
+        assert_eq!(result.is_error, Some(false));
+        let structured = result.structured_content.unwrap();
+        assert_eq!(structured["tab"]["id"], "b1t99");
+        assert_ne!(
+            structured["tabId"], "b1t42",
+            "the user's tab only chose the window"
+        );
+        assert!(!format!("{:?}", result.content).contains("Tab: b1t42"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
