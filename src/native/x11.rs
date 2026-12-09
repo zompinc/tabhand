@@ -16,8 +16,8 @@ use x11rb::{
     protocol::{
         screensaver::ConnectionExt as _,
         xproto::{
-            AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _,
-            KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, Window,
+            AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, EventMask,
+            GrabMode, GrabStatus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, Window,
         },
         xtest::ConnectionExt as _,
     },
@@ -125,6 +125,56 @@ pub fn unavailable() -> Option<String> {
         }
     }
     None
+}
+
+/// Which device another program has grabbed, if any: the keyboard, or with
+/// `pointer` the pointer too. `XTest` input follows a grab, not the focus, so
+/// while a screen locker (every X locker grabs the keyboard, whether or not it
+/// drives the screen saver extension), an open menu or a dialog holds one,
+/// input would go to it. X has no query for a grab; trying to take one tells,
+/// and a grab taken is let go at once.
+pub fn grabbed(pointer: bool) -> Option<&'static str> {
+    with(|d| {
+        let keyboard = d
+            .conn
+            .grab_keyboard(
+                false,
+                d.root,
+                x11rb::CURRENT_TIME,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )?
+            .reply()?
+            .status;
+        if keyboard != GrabStatus::SUCCESS {
+            return Ok(Some("keyboard"));
+        }
+        d.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
+        if pointer {
+            let status = d
+                .conn
+                .grab_pointer(
+                    false,
+                    d.root,
+                    EventMask::NO_EVENT,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                    x11rb::NONE,
+                    x11rb::NONE,
+                    x11rb::CURRENT_TIME,
+                )?
+                .reply()?
+                .status;
+            if status != GrabStatus::SUCCESS {
+                return Ok(Some("pointer"));
+            }
+            d.conn.ungrab_pointer(x11rb::CURRENT_TIME)?;
+        }
+        d.conn.flush()?;
+        Ok(None)
+    })
+    // No answer from the display: as if held, so nothing is sent.
+    .unwrap_or(Some("display"))
 }
 
 /// The process that started `pid`, from `/proc`.

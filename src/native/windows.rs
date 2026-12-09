@@ -264,6 +264,12 @@ pub fn type_char(ch: char) -> bool {
     })
 }
 
+/// Windows puts a locked or secure screen on another desktop, which
+/// `locked` sees; no other program's hold on the input needs checking.
+pub fn grabbed(_pointer: bool) -> Option<&'static str> {
+    None
+}
+
 /// Nothing to undo after typing on Windows.
 pub fn end_keys() {}
 

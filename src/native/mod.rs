@@ -146,6 +146,9 @@ pub struct Session {
     expected: Option<Point>,
     /// Where the pointer was before, to put it back.
     start: Option<Point>,
+    /// This session holds the left button down (a drag), which grabs the
+    /// pointer for the window under it.
+    button_down: bool,
 }
 
 impl Session {
@@ -177,6 +180,7 @@ impl Session {
             browser_pid,
             expected: None,
             start: sys::cursor(),
+            button_down: false,
         };
         session.check_front()?;
         if let Some(point) = target {
@@ -196,6 +200,16 @@ impl Session {
             return Err(refused(
                 "native_input_not_front",
                 "Firefox is not the window in front, so nothing more was sent: real input goes to whatever is in front. Ask the user to bring Firefox forward, or omit trusted to use synthetic input.",
+            ));
+        }
+        // The pointer is grabbed by Firefox itself while this session's drag
+        // holds the button, so only the keyboard is checked then.
+        if let Some(device) = sys::grabbed(!self.button_down) {
+            return Err(refused(
+                "native_input_grabbed",
+                format!(
+                    "Another program holds the {device} (a screen locker, an open menu or a dialog), so nothing more was sent: real input would go to it. Ask the user to unlock the screen or close what holds it, or omit trusted to use synthetic input."
+                ),
             ));
         }
         Ok(())
@@ -269,6 +283,7 @@ impl Session {
         const STEPS: i32 = 12;
         self.check_user()?;
         posted(sys::left_button(true))?;
+        self.button_down = true;
         let mut result = Ok(());
         for step in 1..=STEPS {
             let point = Point {
@@ -283,6 +298,7 @@ impl Session {
         }
         // Released whatever happened, so the button is never left held down.
         let released = posted(sys::left_button(false));
+        self.button_down = false;
         result.and(released)
     }
 

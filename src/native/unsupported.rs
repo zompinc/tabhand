@@ -36,6 +36,9 @@ pub fn type_char(_ch: char) -> bool {
     false
 }
 pub fn end_keys() {}
+pub fn grabbed(_pointer: bool) -> Option<&'static str> {
+    None
+}
 pub fn unavailable() -> Option<String> {
     Some("it is only available on Windows and Linux (X11) so far.".to_owned())
 }
