@@ -161,8 +161,8 @@ The MCP tool names and shapes follow MCPSafari, so agent instructions written fo
 1. Port the reading and synthetic interaction tools from MCPSafari; grants and the popup.
 1. Chromium trusted input, screenshots, console and network through CDP.
 1. Several agents: discovery of several hosts, tab ownership, tab groups.
-1. Firefox native input on Windows, then Linux X11; macOS build.
-1. CI, release packaging per OS, store listings.
+1. Firefox native input on Windows, then Linux X11. The macOS build is deferred, with no Mac to test on.
+1. CI (`.github/workflows/ci.yml`: checks on Windows and Linux, and the Linux container end to end), then release packaging per OS and store listings.
 
 ## Open questions
 
