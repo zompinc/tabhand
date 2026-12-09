@@ -113,7 +113,8 @@ Out of scope:
 
 - Each server introduces itself to every host with its `--name`, working folder and MCP client name; the popup lists connections by that label.
 - Tab handles carry the profile, such as `b2t41` (host 2, tab 41), so an agent can work in a second profile.
-- A tab an agent opens belongs to it; `close_tab` refuses others. On Chromium each agent's tabs go into a tab group named after it. Firefox's tab group API is newer; whether it is usable from an extension in current releases is to be verified.
+- A tab an agent opens belongs to that server connection. `close_tab` refuses the user's tabs, and another agent's while that agent is connected; once its agent has disconnected, any agent may close it. `tabs_context` marks agent tabs with `openedBy` (`you`, `another agent (<label>)` or `an agent that has disconnected`).
+- Each agent's new tabs go into a tab group titled with its label, found again by title in the tab's window, so a restarted agent with the same `--name` joins its old group. Grouping is skipped where the browser has no `tabs.group`/`tabGroups` API, and a failure never fails the call.
 - Mutating calls from one server run one at a time; read-only calls run alongside. Across servers, only trusted input on Firefox (the real pointer and keyboard) is serialised.
 
 ## Tools
@@ -163,4 +164,4 @@ The MCP tool names and shapes follow MCPSafari, so agent instructions written fo
 
 - Store publishing accounts (Chrome Web Store, Edge, AMO) and under which publisher name.
 - Whether `file:` access and "navigate anywhere" belong in v1 at all.
-- Firefox tab groups from extensions; Firefox event-page lifetime with an open native port (believed to stay alive; to verify).
+- Firefox tab groups from extensions (feature-detected; to verify in Firefox 161); Firefox event-page lifetime with an open native port (believed to stay alive; to verify).
