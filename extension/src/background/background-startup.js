@@ -108,7 +108,12 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!fromExtensionPage(sender)) return false;
     switch (message.type) {
         case "getState":
-            describeActiveTab().then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
+            // Reloaded first: the popup asks right after recording a grant, and
+            // the reload that the storage change starts may not have finished,
+            // which left the site showing "not allowed" until a second click.
+            loadGrantedOrigins()
+                .then(describeActiveTab)
+                .then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
             return true;
         case "expectGrants":
             expectGrants(Array.isArray(message.origins) ? message.origins : []).then(() => sendResponse({ ok: true }));
