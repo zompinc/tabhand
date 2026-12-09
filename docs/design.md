@@ -72,13 +72,17 @@ Every interaction tool has two modes. Synthetic is the default; `trusted: true` 
 - The Chromium build asks for `debugger` at install, because Chrome refuses it as an optional permission. Install therefore warns that the extension can read and change data on all sites. tabhand uses the debugger only after the user turns on trusted input in the options page (off by default), and turning it off detaches every tab at once.
 - Trusted input reaches the top frame only; an element in an iframe is refused with a hint to use synthetic input. Trusted typing sends one key per character and is capped at 1000 characters. A tab with DevTools open refuses with `debugger_busy`.
 - Firefox has no `debugger` API, so trusted input there goes through the OS, as MCPSafari does on macOS:
-  - Windows: `SendInput`; idle from `GetLastInputInfo`; locked session refused.
+  - It is off until the user turns it on in the options page ("Let agents use the real mouse and keyboard"), and only the active tab of the focused window takes it.
+  - The extension answers a trusted call with a plan (a pointer action at screen points, or key steps); the server (`src/native`) checks and sends it. A click or key is wrapped in the same load watch as synthetic input: `native_arm` before the server sends anything, `native_settle` after, so the result still says where the page went.
+  - Windows: `SendInput`; idle from `GetLastInputInfo`; locked session (input desktop other than `Default`) refused. Per-monitor DPI aware, so every coordinate is in physical pixels. The host records its parent process as the browser's, which the window checks compare against.
+  - After moving the pointer the server asks the page where its last trusted `mousemove` landed, and stops (`native_input_misaligned`) unless it is within 2 CSS px of the aim. A click or drag puts the pointer back where it was; a hover leaves it.
+  - Printable characters go as Unicode text (`KEYEVENTF_UNICODE`), so the user's keyboard layout doesn't change what is typed; named keys and shortcuts go as virtual keys.
   - macOS: `CGEvent`; idle from `CGEventSourceSecondsSinceLastEventType`; needs Accessibility permission. Designed for, but untested: there is no Mac to test on.
   - Linux X11: XTest; idle from the XScreenSaver extension.
   - Linux Wayland: not in v1. It needs the RemoteDesktop portal (libei), which asks the user each session. `doctor` reports it.
   - Page coordinates map to the screen through `window.mozInnerScreenX/Y` and `devicePixelRatio`. Before posting, the server checks that the browser window is in front and that the target point lies in it.
   - One cross-process lock (a file lock in the runtime directory) so two servers never drive the pointer or keyboard at once; 30 s wait, then a retryable `native_input_busy`. Typing stops if the user moves the mouse.
-  - The same refusal list for shortcuts that close, quit, switch windows or lock the session.
+  - Real keys reach Firefox and Windows as well as the page, so shortcuts that close, quit, switch tabs or windows, open a browser dialog or the address bar, or use the Windows key are refused (`native_key_refused`); CDP's keys on Chromium reach only the page and need no such list.
 
 ## Website access
 
