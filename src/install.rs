@@ -37,16 +37,10 @@ struct Browser {
     #[cfg_attr(not(windows), expect(dead_code, reason = "read only on Windows"))]
     registry: &'static str,
     /// Linux: directory, relative to home, that holds host manifests.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "read only on Linux")
-    )]
+    #[cfg_attr(windows, expect(dead_code, reason = "read only on macOS and Linux"))]
     linux_dir: &'static str,
     /// macOS: the same, relative to `~/Library/Application Support`.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(dead_code, reason = "read only on macOS")
-    )]
+    #[cfg_attr(windows, expect(dead_code, reason = "read only on macOS and Linux"))]
     macos_dir: &'static str,
 }
 
