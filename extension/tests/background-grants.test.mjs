@@ -6,7 +6,7 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-state.js with a browser that grants `browserGrants` and a stored
 // record of what the user chose through tabhand's pages.
-function loadState({ browserGrants, chosen }) {
+function loadState({ browserGrants, chosen, session = {} }) {
     const context = vm.createContext({
         URL,
         setTimeout,
@@ -16,11 +16,20 @@ function loadState({ browserGrants, chosen }) {
                 contains: async ({ origins }) => origins.every((o) => browserGrants.includes(o)),
                 getAll: async () => ({ origins: browserGrants }),
             },
-            storage: { local: { get: async () => (chosen === undefined ? {} : { userGrants: chosen }) } },
+            storage: {
+                local: {
+                    get: async () => (chosen === undefined ? {} : { userGrants: chosen }),
+                    set: async (values) => { chosen = values.userGrants; },
+                },
+                session: {
+                    get: async () => ({ expectedGrants: session }),
+                    set: async (values) => { session = values.expectedGrants; },
+                },
+            },
         },
     });
     vm.runInContext(`${extensionSource("background-state.js")}
-        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, allSites: () => allSitesGranted };`, context);
+        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, expectGrants, recordExpectedGrants, allSites: () => allSitesGranted };`, context);
     return context.api;
 }
 
@@ -49,4 +58,21 @@ test("every site counts only when the user chose every site", async () => {
     await api.loadGrantedOrigins();
     assert.equal(api.allSites(), true);
     assert.equal(api.originGranted("https://anything.example"), true);
+});
+
+test("a grant the popup asked for is recorded after the popup closed", async () => {
+    // Chrome closed the popup when its prompt opened; the browser then granted.
+    const api = loadState({ browserGrants: [], chosen: [] });
+    await api.expectGrants(["https://a.example/*", "https://b.example/*"]);
+    // old.example was expected too long ago to count, though the browser holds it.
+    const browserGrants = ["https://a.example/*", "https://old.example/*"];
+    const later = loadState({
+        browserGrants,
+        chosen: [],
+        session: { "https://a.example/*": Date.now() + 60_000, "https://old.example/*": Date.now() - 1 },
+    });
+    await later.recordExpectedGrants();
+    await later.loadGrantedOrigins();
+    assert.equal(later.originGranted("https://a.example"), true);
+    assert.equal(later.originGranted("https://old.example"), false);
 });
