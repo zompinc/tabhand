@@ -228,10 +228,53 @@ const USER_GRANTS_KEY = "userGrants";
 // scripts/build-extension.mjs only when TABHAND_TEST_ORIGINS is set.
 const TEST_GRANTS = [];
 
+async function chosenGrants() {
+    const stored = await browser.storage.local.get(USER_GRANTS_KEY);
+    return Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+}
+
+async function setChosenGrants(patterns) {
+    await browser.storage.local.set({ [USER_GRANTS_KEY]: [...new Set(patterns)] });
+}
+
+// A grant the popup or options page is asking the browser for. Chrome closes
+// the popup when its permission prompt opens, so the page may not live to
+// record the answer; the background records it instead when the browser
+// reports the grant. Kept in session storage, since the service worker can be
+// stopped while the prompt is open, and only for EXPECTED_GRANT_MS.
+const EXPECTED_GRANTS_KEY = "expectedGrants";
+const EXPECTED_GRANT_MS = 5 * 60_000;
+
+async function expectGrants(patterns) {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    const expected = { ...(stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    const until = Date.now() + EXPECTED_GRANT_MS;
+    for (const pattern of patterns) {
+        if (typeof pattern === "string") expected[pattern] = until;
+    }
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+}
+
+// After the browser reports a grant: each grant still expected that the
+// browser now holds joins the user's choices.
+async function recordExpectedGrants() {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    const expected = stored[EXPECTED_GRANTS_KEY] ?? {};
+    const now = Date.now();
+    const granted = [];
+    const waiting = {};
+    for (const [pattern, until] of Object.entries(expected)) {
+        if (until <= now) continue;
+        if (await browser.permissions.contains({ origins: [pattern] })) granted.push(pattern);
+        else waiting[pattern] = until;
+    }
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: waiting });
+    if (granted.length > 0) await setChosenGrants([...(await chosenGrants()), ...granted]);
+}
+
 /** The patterns in force: chosen through tabhand and granted by the browser. */
 async function effectiveGrants() {
-    const stored = await browser.storage.local.get(USER_GRANTS_KEY);
-    const chosen = Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+    const chosen = await chosenGrants();
     // `contains` answers for what was granted. `getAll` is not used: it also
     // lists the content scripts' `<all_urls>` match, which grants nothing while
     // the user hasn't (measured in Edge 158).

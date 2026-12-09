@@ -52,6 +52,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 browser.permissions.onAdded.addListener(async () => {
+    await recordExpectedGrants();
     await loadGrantedOrigins();
     clearAwaitingGranted();
 });
@@ -60,10 +61,9 @@ browser.permissions.onAdded.addListener(async () => {
 browser.permissions.onRemoved.addListener(async (removed) => {
     const origins = removed?.origins ?? [];
     if (origins.length > 0) {
-        const stored = await browser.storage.local.get(USER_GRANTS_KEY);
-        const chosen = Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+        const chosen = await chosenGrants();
         const kept = chosen.filter((pattern) => !origins.includes(pattern));
-        if (kept.length !== chosen.length) await browser.storage.local.set({ [USER_GRANTS_KEY]: kept });
+        if (kept.length !== chosen.length) await setChosenGrants(kept);
     }
     await loadGrantedOrigins();
 });
@@ -109,6 +109,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
         case "getState":
             describeActiveTab().then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
+            return true;
+        case "expectGrants":
+            expectGrants(Array.isArray(message.origins) ? message.origins : []).then(() => sendResponse({ ok: true }));
             return true;
         case "getGrants":
             effectiveGrants().then((grants) => sendResponse({ grants }));

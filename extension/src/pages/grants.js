@@ -11,8 +11,15 @@ async function chosenGrants() {
 }
 
 // Must run straight from the click: browsers only show the permission prompt
-// in response to a user gesture, and an await before it uses that up.
+// in response to a user gesture, and an await before it uses that up. So the
+// background is told what to expect without waiting: Chrome closes the popup
+// when the prompt opens, and then the background records the grant when the
+// browser reports it. The record below covers a grant the browser already held,
+// which shows no prompt and reports nothing.
 async function allowSites(patterns) {
+  globalThis.browser.runtime
+    .sendMessage({ type: "expectGrants", origins: patterns })
+    .catch(() => {});
   const granted = await globalThis.browser.permissions.request({
     origins: patterns,
   });
