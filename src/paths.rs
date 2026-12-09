@@ -46,6 +46,18 @@ pub fn hosts_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The file every server locks while it drives the real pointer and keyboard,
+/// in the runtime directory, which is created private to the user if missing.
+///
+/// # Errors
+///
+/// When the directory cannot be found or created.
+pub fn native_input_lock() -> Result<PathBuf> {
+    let dir = runtime_dir()?;
+    create_private_dir(&dir)?;
+    Ok(dir.join("native-input.lock"))
+}
+
 fn runtime_dir() -> Result<PathBuf> {
     if cfg!(target_os = "linux")
         && let Ok(dir) = env::var("XDG_RUNTIME_DIR")

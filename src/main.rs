@@ -10,6 +10,7 @@ mod host;
 mod install;
 mod ipc;
 mod mcp;
+mod native;
 mod paths;
 mod protocol;
 mod tools;

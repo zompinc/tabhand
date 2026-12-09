@@ -52,6 +52,11 @@ pub struct HostRecord {
     pub extension_version: String,
     /// This binary's version.
     pub host_version: String,
+    /// The browser's process: the host's parent, since the browser starts it.
+    /// Firefox's trusted input checks the window in front belongs to it.
+    /// Absent in records from hosts older than this field.
+    #[serde(default)]
+    pub browser_pid: Option<u32>,
 }
 
 /// What the extension says first.
@@ -144,6 +149,7 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
         profile_name: hello.profile_name,
         extension_version: hello.extension_version,
         host_version: env!("TABHAND_VERSION").to_owned(),
+        browser_pid: crate::native::parent_pid(),
     };
     let record_path = hosts_dir.join(format!("{}.json", record.pid));
     paths::write_atomically(&record_path, &serde_json::to_vec_pretty(&record)?)?;
