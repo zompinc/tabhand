@@ -132,9 +132,12 @@ const dragged = await trusted("drag", {
 check("trusted drag", !dragged.error, dragged.text);
 
 const page = await tool("snapshot", { tabId });
-const log =
-  /"text":"(click trusted[^"]*)"/.exec(page.text)?.[1]?.replace(/\\n/g, "\n") ??
-  "";
+// The page's <pre> log, whatever it saw first: a pointer left over the page
+// by an earlier run logs a mouseover before the click.
+const logged = /"tag":"pre"[^{}]*?"text":"((?:[^"\\]|\\.)*)"/.exec(
+  page.text,
+)?.[1];
+const log = logged ? JSON.parse(`"${logged}"`) : "";
 check("the page saw a trusted click", log.includes("click trusted=true"), log);
 check(
   "the page saw a trusted hover with :hover",
