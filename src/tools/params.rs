@@ -324,7 +324,8 @@ pub fn javascript_params(args: &Args) -> Result<Params, InputError> {
 
 /// # Errors
 ///
-/// A bad `uid`, `selector`, `padding` or `scale`.
+/// A bad `uid`, `selector`, `padding` or `scale`. `filePath` and `inline`
+/// stay with the server.
 pub fn screenshot_params(args: &Args) -> Result<Params, InputError> {
     let mut params = strings(args, &["uid", "selector"])?;
     let padding = optional_number("padding", args)?.unwrap_or(16.0);

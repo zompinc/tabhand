@@ -23,6 +23,7 @@ use super::{
         text,
     },
     run_steps::Plan,
+    screenshot,
 };
 
 /// A trace started for an action.
@@ -108,8 +109,13 @@ impl Tools {
             "wait" => self.wait(ctx, args).await,
             "screenshot" => {
                 let params = params::screenshot_params(args).map_err(input)?;
+                let save = if args.get("inline").and_then(Value::as_bool) == Some(true) {
+                    None
+                } else {
+                    Some(screenshot::destination(args).map_err(input)?)
+                };
                 let sent = self.send(ctx, "screenshot", args, params, None).await;
-                Ok(screenshot_result(sent))
+                Ok(screenshot_result(sent, save.as_deref()))
             }
             _ => Err(ToolError::new(
                 "unknown_tool",
@@ -710,7 +716,10 @@ fn parse_json(data: Option<&Value>) -> Option<Value> {
 
 /// The PNG as an image block, and what came with it (viewport, target, clip)
 /// as text and under `screenshot`.
-fn screenshot_result(sent: Result<Sent, ToolError>) -> CallToolResult {
+fn screenshot_result(
+    sent: Result<Sent, ToolError>,
+    save: Option<&std::path::Path>,
+) -> CallToolResult {
     let sent = match sent {
         Err(e) => return simple_failure(&e),
         Ok(sent) => sent,
@@ -725,10 +734,28 @@ fn screenshot_result(sent: Result<Sent, ToolError>) -> CallToolResult {
             "inspect_error",
         ));
     };
+    let Some(path) = save else {
+        let details = Value::Object(details);
+        return success(
+            vec![
+                ContentBlock::image(image, "image/png"),
+                text(details.to_string()),
+            ],
+            Map::from_iter([("screenshot".to_owned(), details)]),
+        );
+    };
+    if let Err(e) = screenshot::save(path, &image) {
+        return simple_failure(&ToolError::new(
+            "write_failed",
+            format!("The screenshot was taken but couldn't be saved: {e:#}"),
+            "fix_input",
+        ));
+    }
+    details.insert("path".into(), json!(path.display().to_string()));
     let details = Value::Object(details);
     success(
         vec![
-            ContentBlock::image(image, "image/png"),
+            text(format!("Saved screenshot to {}", path.display())),
             text(details.to_string()),
         ],
         Map::from_iter([("screenshot".to_owned(), details)]),

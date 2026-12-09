@@ -95,7 +95,7 @@ pub fn decode_response(reply: &Value) -> Result<Reply, ToolError> {
     let Some(success) = reply["success"].as_bool() else {
         return Err(ToolError::new(
             "malformed_response",
-            "The extension replied, but the reply could not be read. The operation may              already have completed; inspect the browser state before retrying.",
+            "The extension replied, but the reply could not be read. The operation may already have completed; inspect the browser state before retrying.",
             "inspect_error",
         ));
     };
@@ -306,7 +306,7 @@ impl Bridge {
                 return Err(ToolError::new(
                     "timeout",
                     format!(
-                        "{handle} did not answer within {:.1} s. The operation may already                          have run; check the page before repeating it.",
+                        "{handle} did not answer within {:.1} s. The operation may already have run; check the page before repeating it.",
                         timeout.as_secs_f64()
                     ),
                     "retry",

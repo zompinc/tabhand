@@ -14,6 +14,7 @@ mod handlers;
 pub mod params;
 pub mod result;
 pub mod run_steps;
+mod screenshot;
 
 use std::{
     sync::{

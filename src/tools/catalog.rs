@@ -410,17 +410,25 @@ fn build() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "screenshot",
-            description: "Capture the visible part of a tab as PNG, without bringing it forward.                 Pass uid or selector to scroll that element into view and capture it with                 padding, and scale to shrink the image. Needs trusted input and screenshots                 turned on in tabhand's options (Chromium), or every site allowed.",
+            description: "Capture the visible part of a tab as PNG and save it to a file whose \
+                path is returned; inline=true returns the image instead. A tab behind another \
+                in its window is brought forward for the capture, then the tab that was showing \
+                is put back. Pass uid or selector to scroll that element into view and capture \
+                it with padding, and scale to shrink the image. Needs trusted input and \
+                screenshots turned on in tabhand's options (Chromium), or every site allowed.",
             schema: object(
                 json!({
                     "uid": uid(), "selector": sel(),
                     "padding": {"type": "number", "description": "CSS px kept around the element (default: 16, at most 200)"},
                     "scale": {"type": "number", "description": "Shrink the PNG by this factor, 0.1 to 1 (default: 1)"},
+                    "filePath": {"type": "string", "description": "Save the PNG here (~ expanded, must end in .png, may only replace an existing PNG). Default: a new file in tabhand's screenshot folder under the temp directory"},
+                    "inline": {"type": "boolean", "description": "Return the image instead of saving it"},
                     "tabId": tab(),
                 }),
                 &[],
             ),
-            annotations: annotations(true),
+            // `filePath` may replace an existing PNG.
+            annotations: annotations(false).destructive(true),
         },
         ToolDef {
             name: "javascript_tool",
@@ -718,8 +726,6 @@ mod tests {
     }
 
     #[test]
-    // As upstream, but for screenshot, which is read-only here because it
-    // has no filePath to write to.
     fn read_only_tools_match_upstream() {
         let mut read_only: Vec<&str> = TOOLS
             .iter()
@@ -732,7 +738,6 @@ mod tests {
             [
                 "find",
                 "read_page",
-                "screenshot",
                 "snapshot",
                 "status",
                 "tabs_context",
