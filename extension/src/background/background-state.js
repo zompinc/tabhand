@@ -384,6 +384,7 @@ const settings = {
     allowJavascript: false,
     // Chromium only: trusted input and screenshots through the debugger.
     allowTrustedInput: false,
+    allowNativeInput: false,
 };
 
 async function loadSettings() {

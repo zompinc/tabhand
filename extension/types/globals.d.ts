@@ -26,6 +26,9 @@ interface Navigator {
 // What the content scripts hang on the page's window: the isolated world's
 // namespace, and the page-world interceptors' entry points and load guards.
 interface Window {
+  // Firefox only: where the viewport sits on screen, in CSS pixels.
+  mozInnerScreenX?: number;
+  mozInnerScreenY?: number;
   __tabhand?: any;
   __mcpConsoleInterceptorLoaded?: boolean;
   __mcpDialogInterceptorLoaded?: boolean;

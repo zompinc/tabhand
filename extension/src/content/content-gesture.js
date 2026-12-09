@@ -290,6 +290,15 @@
             // (CDP Input.dispatchMouseEvent) aims at.
             viewportX: cssX,
             viewportY: cssY,
+            // The point in physical screen pixels, for Firefox's trusted input
+            // through the operating system. Firefox says exactly where the
+            // viewport sits on screen, in CSS pixels at the page's zoom, which
+            // `devicePixelRatio` (display scale times zoom) turns into device
+            // pixels. The server checks where the pointer really landed.
+            ...(typeof window.mozInnerScreenX === "number" ? {
+                deviceX: (window.mozInnerScreenX + cssX) * window.devicePixelRatio,
+                deviceY: (window.mozInnerScreenY + cssY) * window.devicePixelRatio,
+            } : {}),
         });
         const checked = (css) => {
             if (!Number.isFinite(css.x) || !Number.isFinite(css.y)
@@ -392,5 +401,21 @@
     }
 
 
-    Object.assign(mcp, { dragElement, hoverElement, nativePointerPoints, prepareNativeKey, pressKey, scrollPage });
+    // Where the real pointer last moved over this page, by the page's own
+    // trusted events. Firefox's trusted input moves the pointer, asks this,
+    // and stops if it landed anywhere but where the page said to aim, which is
+    // what a wrong display scale or window position would show.
+    let lastRealPointer = null;
+    // Checked because the Node tests run this file against a bare stand-in
+    // document; every real one has it.
+    if (typeof document.addEventListener === "function") {
+        document.addEventListener("mousemove", (event) => {
+            if (event.isTrusted) lastRealPointer = { x: event.clientX, y: event.clientY, at: Date.now() };
+        }, true);
+    }
+    function nativePointerCheck() {
+        return lastRealPointer;
+    }
+
+    Object.assign(mcp, { dragElement, hoverElement, nativePointerCheck, nativePointerPoints, prepareNativeKey, pressKey, scrollPage });
 })();

@@ -5,6 +5,7 @@ const SWITCHES = [
   "allowNavigateAnywhere",
   "allowJavascript",
   "allowTrustedInput",
+  "allowNativeInput",
 ];
 
 async function render() {
@@ -20,6 +21,12 @@ async function render() {
   name.value = String(stored.profileName ?? "");
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
+
+  // Real mouse and keyboard input is Firefox's trusted input; Chromium uses
+  // the debugger switch below instead.
+  const native = !debuggerOffered();
+  document.getElementById("nativeRow").hidden = !native;
+  document.getElementById("nativeNote").hidden = !native;
 
   // Firefox has no debugger API, so the switch is Chromium's only.
   if (!debuggerOffered()) {

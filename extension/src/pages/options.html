@@ -38,6 +38,17 @@
     <p class="meta">
       Script in a signed-in page can read anything there and send it anywhere.
     </p>
+    <p id="nativeRow">
+      <label
+        ><input type="checkbox" id="allowNativeInput" /> Let agents use the real
+        mouse and keyboard on allowed sites (trusted input)</label
+      >
+    </p>
+    <p class="meta" id="nativeNote">
+      For pages that ignore simulated clicks and keys. An agent waits until you
+      have left the mouse and keyboard alone for 5 seconds, works only while
+      Firefox is in front, and stops if you move the mouse.
+    </p>
 
     <p id="trustedRow">
       <label
