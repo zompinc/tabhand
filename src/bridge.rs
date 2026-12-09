@@ -402,7 +402,6 @@ pub mod testing {
             profile_name: None,
             extension_version: "0".into(),
             host_version: "0".into(),
-            browser_pid: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),

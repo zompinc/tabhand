@@ -60,9 +60,9 @@ impl Tools {
             .bridge
             .record(&format!("b{}", tab.browser))
             .await
-            .and_then(|r| r.browser_pid)
+            .and_then(|r| crate::native::parent_of(r.pid))
             .ok_or_else(|| {
-                unavailable("This browser's tabhand host is too old to say which process is the browser; restart the browser.")
+                unavailable("Couldn't find the browser's process from its tabhand host.")
             })?;
         let lock = paths::native_input_lock().map_err(|e| unavailable(&format!("{e:#}")))?;
         let mut args = Args::new();

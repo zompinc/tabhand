@@ -17,6 +17,9 @@ pub fn foreground_pid() -> Option<u32> {
 pub fn pid_at(_point: Point) -> Option<u32> {
     None
 }
+pub fn parent_of(_pid: u32) -> Option<u32> {
+    None
+}
 pub fn cursor() -> Option<Point> {
     None
 }

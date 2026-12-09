@@ -111,25 +111,11 @@ pub enum Plan {
     },
 }
 
-/// This process's parent.
+/// The parent of process `pid`. For a host, that is the browser, which
+/// started it.
 #[must_use]
-#[cfg_attr(
-    unix,
-    expect(clippy::unnecessary_wraps, reason = "only Windows can fail to find it")
-)]
-pub fn parent_pid() -> Option<u32> {
-    #[cfg(unix)]
-    {
-        Some(std::os::unix::process::parent_id())
-    }
-    #[cfg(windows)]
-    {
-        sys::parent_pid()
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
-    }
+pub fn parent_of(pid: u32) -> Option<u32> {
+    sys::parent_of(pid)
 }
 
 fn one() -> u8 {

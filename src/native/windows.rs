@@ -53,9 +53,8 @@ fn dpi_aware() {
     });
 }
 
-/// This process's parent, from a snapshot of the process list.
-pub fn parent_pid() -> Option<u32> {
-    let me = std::process::id();
+/// A process's parent, from a snapshot of the process list.
+pub fn parent_of(pid: u32) -> Option<u32> {
     // SAFETY: the snapshot handle is checked and closed here, and the entry
     // is a sized PROCESSENTRY32W for the calls to fill in.
     unsafe {
@@ -67,7 +66,7 @@ pub fn parent_pid() -> Option<u32> {
         let mut found = None;
         let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
         while more {
-            if entry.th32ProcessID == me {
+            if entry.th32ProcessID == pid {
                 found = Some(entry.th32ParentProcessID);
                 break;
             }
