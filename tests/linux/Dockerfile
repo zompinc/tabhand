@@ -1,0 +1,33 @@
+# Firefox trusted input on Linux, end to end: Xvfb, a window manager, the
+# current Firefox and tabhand, with the test build of the extension loaded.
+# Build and run from the repo root:
+#   podman build -f tests/linux/Dockerfile -t tabhand-linux-e2e .
+#   podman run --rm tabhand-linux-e2e
+# SCALE=2 (podman run -e SCALE=2 ...) runs it at twice the pixel density.
+
+# Pinned to the toolchain in rust-toolchain.toml.
+FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:6a8589f7477584a6dc4e8a573a3469fd8ce973e6c8124089da5bf37820d1c780 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends git nodejs && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked \
+ && TABHAND_TEST_ORIGINS=http://127.0.0.1/* node scripts/build-extension.mjs
+
+FROM docker.io/library/debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+# Firefox from Mozilla's repository: Debian's own is the ESR, well behind.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates wget \
+ && install -d -m 0755 /etc/apt/keyrings \
+ && wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O /etc/apt/keyrings/packages.mozilla.org.asc \
+ && echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list \
+ && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends firefox xvfb openbox nodejs python3 \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd -m tester
+COPY --from=build /src/target/release/tabhand /usr/local/bin/tabhand
+COPY --from=build /src/artifacts/extension-test/firefox /opt/tabhand/extension
+COPY tests/linux /opt/tabhand/tests
+USER tester
+WORKDIR /home/tester
+CMD ["sh", "/opt/tabhand/tests/run.sh"]

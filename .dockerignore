@@ -1,0 +1,5 @@
+# The Linux end-to-end image builds from the repo root (tests/linux/Dockerfile);
+# .git stays in, since the version comes from it.
+/target
+/artifacts
+/node_modules

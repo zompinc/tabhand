@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+  <head>
+    <title>trusted test</title>
+    <style>
+      #hov:hover {
+        background: yellow;
+      }
+      #drop {
+        width: 200px;
+        height: 80px;
+        border: 1px solid;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="b">Press me</button>
+    <input id="t" placeholder="type here" />
+    <div id="hov">hover me</div>
+    <div id="drag" draggable="true">drag me</div>
+    <div id="drop">drop here</div>
+    <pre id="log"></pre>
+    <script>
+      const log = (s) =>
+        (document.getElementById("log").textContent += s + "\n");
+      document
+        .getElementById("b")
+        .addEventListener("click", (e) => log("click trusted=" + e.isTrusted));
+      document
+        .getElementById("t")
+        .addEventListener("keydown", (e) =>
+          log("keydown " + e.key + " trusted=" + e.isTrusted),
+        );
+      document
+        .getElementById("hov")
+        .addEventListener("mouseover", (e) =>
+          log(
+            "mouseover trusted=" +
+              e.isTrusted +
+              " hoverCss=" +
+              document.getElementById("hov").matches(":hover"),
+          ),
+        );
+      document
+        .getElementById("drop")
+        .addEventListener("dragover", (e) => e.preventDefault());
+      document.getElementById("drop").addEventListener("drop", (e) => {
+        e.preventDefault();
+        log("drop trusted=" + e.isTrusted);
+      });
+    </script>
+  </body>
+</html>
