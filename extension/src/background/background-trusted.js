@@ -297,39 +297,8 @@ const TRUSTED_HANDLERS = new Map([
 
 // --- Screenshots -------------------------------------------------------------
 
-const MAX_SCREENSHOT_PADDING = 200;
-
-// The visible part of the tab, or one element of it, as PNG. Through CDP when
-// the user turned trusted input and screenshots on; otherwise only when every
-// site is granted, since Chromium's captureVisibleTab needs `<all_urls>`.
-async function trustedScreenshot(params, tabId, tab) {
-    const target = params.uid || params.selector
-        ? await sendToContentScript(tabId, { action: "element_rect", params: { uid: params.uid, selector: params.selector } })
-        : null;
-    const context = await capturePageContext(tabId);
-    const padding = Math.min(Math.max(Number(params.padding ?? 0), 0), MAX_SCREENSHOT_PADDING);
-    const scale = Math.min(Math.max(Number(params.scale ?? 1), 0.1), 1);
-    return withDebugger(tabId, async (send) => {
-        const metrics = await send("Page.getLayoutMetrics");
-        const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
-        const clip = target
-            ? {
-                // CDP's clip is in page coordinates; element_rect is in viewport ones.
-                x: Math.max(0, target.x - padding) + viewport.pageX,
-                y: Math.max(0, target.y - padding) + viewport.pageY,
-                width: Math.min(target.width + 2 * padding, viewport.clientWidth),
-                height: Math.min(target.height + 2 * padding, viewport.clientHeight),
-                scale,
-            }
-            : { x: viewport.pageX, y: viewport.pageY, width: viewport.clientWidth, height: viewport.clientHeight, scale };
-        const shot = await send("Page.captureScreenshot", { format: "png", clip, fromSurface: true });
-        return {
-            image: shot.data,
-            via: "debugger",
-            ...context,
-            ...(target ? { target } : {}),
-            clip,
-            tabUrl: redactUrlSecrets(tab.url ?? ""),
-        };
-    });
+// The viewport of a tab that is showing, as base64 PNG. `handleScreenshot`
+// brings the tab forward first and crops and scales the result.
+async function captureWithDebugger(tabId) {
+    return withDebugger(tabId, async (send) => (await send("Page.captureScreenshot", { format: "png" })).data);
 }
