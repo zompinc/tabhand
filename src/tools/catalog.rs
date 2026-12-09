@@ -59,7 +59,7 @@ fn force() -> Value {
     json!({"type": "boolean", "description": "Dispatch even when another element covers the target"})
 }
 fn trusted() -> Value {
-    json!({"type": "boolean", "description": "Real input events the page can't tell from a person's, through the browser's debugger (Chromium only, top frame only; the user turns it on in tabhand's options). Use when a page ignores synthetic events."})
+    json!({"type": "boolean", "description": "Real input events the page can't tell from a person's. Chromium sends them through its debugger. Firefox (Windows only so far) uses the real mouse and keyboard: the tab must be in front, the call waits until the user has left them alone for 5 s, and shortcuts that act on the browser are refused. Top frame only; the user turns it on in tabhand's options. Use when a page ignores synthetic events."})
 }
 fn debugger_capture(what: &str) -> Value {
     json!({"type": "boolean", "description": format!("Read the tab's recording through the browser's debugger instead (Chromium only; the user turns it on in tabhand's options). {what} Recording starts with the first such call and stops 5 minutes after the last use; the browser shows its debugging bar meanwhile.")})

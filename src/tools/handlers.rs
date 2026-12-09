@@ -391,6 +391,11 @@ impl Tools {
         };
         let args = pinned(args, trace.as_ref().and_then(|t| t.tab));
         let sent = self.send(ctx, method, &args, params, None).await;
+        // Firefox answers a trusted call with a plan for real input.
+        let sent = match sent {
+            Ok(sent) => self.carry_out_native(ctx, method, sent).await,
+            Err(e) => Err(e),
+        };
         self.result_after_action(ctx, sent, &args, trace).await
     }
 
