@@ -138,6 +138,10 @@ async function routeAction(action, params, serverPort) {
         }
     }
     if (action === "get_network_requests") return readNetworkRequests(params.tabId, params);
+    // `debugger: true` reads the tab's recording through the debugger
+    // (background-capture.js) instead of the page's own capture.
+    if (params.debugger === true && action === "read_network") return readCapturedNetwork(params);
+    if (params.debugger === true && action === "read_console") return readCapturedConsole(params);
     // `trusted` sends real input events through the debugger instead of
     // synthetic ones from the content script (background-trusted.js).
     const trusted = params.trusted === true ? TRUSTED_HANDLERS.get(action) : undefined;
