@@ -27,7 +27,7 @@ firefox --profile /tmp/profile --no-remote --remote-debugging-port 9222 about:bl
 node --experimental-websocket "$T/install-addon.mjs" /opt/tabhand/extension >/tmp/addon.log 2>&1 &
 ADDON=$!
 for _ in $(seq 1 60); do
-  tabhand status 2>/dev/null | grep -q '"firefox"' && break
+  tabhand doctor 2>/dev/null | grep -q 'connected browser .*: firefox' && break
   sleep 1
 done
 status=0
