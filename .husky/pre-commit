@@ -28,3 +28,8 @@ echo "$staged" |
 if [ -f Cargo.toml ]; then
   cargo fmt --check
 fi
+
+# Type-check the extension's JavaScript when any of it, or its types, changed.
+if echo "$staged" | grep -q -E -e "^(extension/|package\.json$)"; then
+  pnpm run --silent typecheck
+fi
