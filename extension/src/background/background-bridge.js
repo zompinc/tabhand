@@ -32,6 +32,15 @@ function serverKey(server) {
     return `${hostSession}:${server}`;
 }
 
+// What the popup calls a connected server, from how it introduced itself, or
+// null when no connected server has this key.
+function connectedServerLabel(key) {
+    const server = hostState.servers.find((s) => s && serverKey(s.id) === key);
+    if (!server) return null;
+    const leaf = String(server.folder ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+    return server.name || leaf || `agent ${server.id}`;
+}
+
 async function profileInfo() {
     const stored = await browser.storage.local.get(["profileId", "profileName"]);
     let profileId = stored.profileId;

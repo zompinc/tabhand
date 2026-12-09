@@ -29,7 +29,7 @@
 /** @typedef {(params: any, serverPort: number) => Promise<any>} BackgroundHandler */
 /** @type {Map<string, BackgroundHandler>} */
 const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]>} */ ([
-    ["tabs_query", () => handleTabsQuery()],
+    ["tabs_query", (_params, serverPort) => handleTabsQuery(serverPort)],
     ["tabs_create", (params, serverPort) => handleTabsCreate(params, serverPort)],
     ["tabs_close", (params, serverPort) => handleTabsClose(params, serverPort)],
     ["select_tab", (params, serverPort) => handleSelectTab(params, serverPort)],

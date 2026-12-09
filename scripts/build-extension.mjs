@@ -28,6 +28,7 @@ const BACKGROUND_FILES = [
   "background-config.js",
   "background-state.js",
   "background-tabs.js",
+  "background-groups.js",
   "background-navigation.js",
   "background-page.js",
   "background-frames.js",

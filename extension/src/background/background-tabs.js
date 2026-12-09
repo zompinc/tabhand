@@ -154,7 +154,16 @@ function describeUrl(url) {
     return siteIsGranted(url) ? redactUrlSecrets(url) : originOfUrl(url);
 }
 
-async function handleTabsQuery() {
+// Who opened an agent's tab, as a listing says it to the server asking.
+function openedByFields(tabId, serverPort) {
+    if (!agentTabs.has(tabId)) return {};
+    const owner = agentTabs.get(tabId);
+    if (owner === serverPort) return { openedBy: "you" };
+    const label = connectedServerLabel(owner);
+    return { openedBy: label ? `another agent (${label})` : "an agent that has disconnected" };
+}
+
+async function handleTabsQuery(serverPort) {
     // One tab awaiting a permission decision is enough to hold up the whole
     // listing, and there is no probe that helps because the block belongs to no
     // single tab here. Failing with the reason beats the bridge timing out with
@@ -179,6 +188,7 @@ async function handleTabsQuery() {
             windowId: t.windowId,
             index: t.index,
             ...access,
+            ...openedByFields(t.id, serverPort),
         };
     });
 }
@@ -224,7 +234,7 @@ const NEW_WINDOW_TAB_POLL_MS = 100;
 // So the tab is found by what is new: a tab that wasn't there before the call,
 // in a window that wasn't either. When that doesn't single out one tab, the
 // call fails rather than return a guess.
-async function createTabInNewWindow(url) {
+async function createTabInNewWindow(url, owner) {
     const before = await listTabsForNewWindow();
     const knownTabs = new Set(before.map((tab) => tab.id));
     const knownWindows = new Set(before.map((tab) => tab.windowId));
@@ -237,7 +247,7 @@ async function createTabInNewWindow(url) {
     // actually new. Two windows opened at once by two agents are told apart by it.
     const reported = Number.isInteger(created?.id) && !knownWindows.has(created.id) ? created.id : null;
     // Safari can report the window's tab created before it lists it.
-    if (reported !== null) awaitAgentWindowTab(reported);
+    if (reported !== null) awaitAgentWindowTab(reported, owner);
 
     for (let attempt = 0; attempt < NEW_WINDOW_TAB_ATTEMPTS; attempt += 1) {
         const fresh = (await listTabsForNewWindow()).filter((tab) =>
@@ -258,7 +268,7 @@ async function createTabInNewWindow(url) {
     // when that window is new, counts as this call's, and its tab, which Safari
     // has not listed yet, is recorded when Safari reports it created. With no
     // such window nothing is recorded, and close_tab refuses the tab.
-    if (reported !== null) awaitAgentWindowTab(reported);
+    if (reported !== null) awaitAgentWindowTab(reported, owner);
     throw new Error(
         "The browser opened a new window but didn't make clear which tab is in it, so no tab is "
         + "returned rather than a guess. Call tabs_context and look for the tab in a window of its own. "
@@ -270,21 +280,21 @@ async function createTabInNewWindow(url) {
 // Safari to report that tab created (`claimAgentWindowTab`).
 const AGENT_WINDOW_TAB_WAIT_MS = 5000;
 
-/** @type {Map<number, number>} The windows waiting for their tab, and until when. */
+/** @type {Map<number, {until: number, owner: string}>} The windows waiting for their tab, until when, and for which server. */
 const agentWindowsAwaitingTab = new Map();
 
-function awaitAgentWindowTab(windowId) {
-    agentWindowsAwaitingTab.set(windowId, Date.now() + AGENT_WINDOW_TAB_WAIT_MS);
+function awaitAgentWindowTab(windowId, owner) {
+    agentWindowsAwaitingTab.set(windowId, { until: Date.now() + AGENT_WINDOW_TAB_WAIT_MS, owner });
 }
 
-// Whether a tab created in `windowId` is the one tabs_create opened the window
-// for. Only the first is: the window was opened with one tab, and a second may
-// be the user's.
+// The server a tab created in `windowId` belongs to, when it is the one
+// tabs_create opened the window for, else undefined. Only the first is: the
+// window was opened with one tab, and a second may be the user's.
 function claimAgentWindowTab(windowId) {
-    const until = agentWindowsAwaitingTab.get(windowId);
-    if (until === undefined) return false;
+    const waiting = agentWindowsAwaitingTab.get(windowId);
+    if (waiting === undefined) return undefined;
     agentWindowsAwaitingTab.delete(windowId);
-    return Date.now() < until;
+    return Date.now() < waiting.until ? waiting.owner : undefined;
 }
 
 // Deadlined like the listing tabs_context makes, for the same reason.
@@ -340,7 +350,7 @@ async function handleTabsCreate(params, serverPort) {
     ensureNavigationAllowed(params.url);
     let created;
     if (params.newWindow === true) {
-        created = await createTabInNewWindow(params.url);
+        created = await createTabInNewWindow(params.url, serverPort);
     } else {
         const opts = {};
         if (params.url) opts.url = params.url;
@@ -350,7 +360,8 @@ async function handleTabsCreate(params, serverPort) {
     }
     // Recorded before the load, so a tab whose load fails, or a call that
     // fails after this, still leaves the agent able to close what it opened.
-    recordAgentTab(created.id);
+    recordAgentTab(created.id, serverPort);
+    await groupAgentTab(created.id, serverPort);
     // A URL is waited for the way `navigate`'s goto waits for one. Safari creates
     // the tab before it gives the tab its URL and refuses access to a tab with
     // none, so a call made straight after this answered was told MCPSafari is not
@@ -395,6 +406,20 @@ function tabNotOwnedError() {
     return error;
 }
 
+// Another agent's tab is left to that agent while it is connected: it may be
+// in the middle of using it. Once that agent has gone, the tab is no one's,
+// and any agent may tidy it away.
+function tabOfAnotherAgentError(label) {
+    const error = new Error(
+        `This tab was opened by another agent (${label}), which is still connected, so it was left open. `
+        + "close_tab closes only the tabs this agent opened."
+    );
+    error.code = "tab_not_owned";
+    error.retryable = false;
+    error.recoveryAction = "inspect_error";
+    return error;
+}
+
 async function handleTabsClose(params, serverPort) {
     if (!agentTabs.has(params.tabId)) {
         // An agent's tab the user has closed is no longer in the record either,
@@ -402,6 +427,9 @@ async function handleTabsClose(params, serverPort) {
         if (await tabIsGone(params.tabId)) throw tabClosedError(params.tabId, false);
         throw tabNotOwnedError();
     }
+    const owner = agentTabs.get(params.tabId);
+    const ownerLabel = owner === serverPort ? null : connectedServerLabel(owner);
+    if (ownerLabel) throw tabOfAnotherAgentError(ownerLabel);
     await browser.tabs.remove(params.tabId);
     forgetAgentTab(params.tabId);
     // Clear this server's pin if it was the tab closed. Another server's pin on
@@ -477,9 +505,9 @@ function persistPinnedTabs() {
     writeStorage("session", { pinnedTabs: Object.fromEntries(pinnedTabs) });
 }
 
-function recordAgentTab(tabId) {
+function recordAgentTab(tabId, owner) {
     if (!Number.isInteger(tabId) || agentTabs.has(tabId)) return;
-    agentTabs.add(tabId);
+    agentTabs.set(tabId, typeof owner === "string" ? owner : null);
     persistAgentTabs();
 }
 
@@ -501,8 +529,12 @@ async function restoreSessionState() {
             if (pin && Number.isInteger(pin.tabId)) pinnedTabs.set(key, { tabId: pin.tabId, run: key });
         }
         const open = new Set((await browser.tabs.query({})).map((tab) => tab.id));
+        // Pairs of tab and owner; a bare id is from before owners were kept.
         const stored = Array.isArray(data.agentTabs) ? data.agentTabs : [];
-        for (const tabId of stored) if (open.has(tabId)) agentTabs.add(tabId);
+        for (const entry of stored) {
+            const [tabId, owner] = Array.isArray(entry) ? entry : [entry, null];
+            if (open.has(tabId)) agentTabs.set(tabId, typeof owner === "string" ? owner : null);
+        }
     } catch (_) { /* nothing to restore */ }
     await Promise.all([loadGrantedOrigins(), loadSettings()]);
 }
