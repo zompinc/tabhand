@@ -73,7 +73,9 @@ if (testOrigins.length > 0) {
   );
 }
 for (const target of ["chromium", "firefox"]) {
-  const out = join(root, "artifacts", "extension", target);
+  // A test build goes to its own folder, so it is never the one loaded for use.
+  const folder = testOrigins.length > 0 ? "extension-test" : "extension";
+  const out = join(root, "artifacts", folder, target);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   cpSync(join(src, "content"), out, { recursive: true });
