@@ -93,13 +93,15 @@ impl Tools {
             }
             "read_console" => {
                 let params = params::read_console_params(args).map_err(input)?;
+                let key = capture_key(&params, "messages");
                 let sent = self.send(ctx, "read_console", args, params, None).await;
-                Ok(text_result(sent, "messages", Decoding::Containers))
+                Ok(text_result(sent, key, Decoding::Containers))
             }
             "read_network" => {
                 let params = params::read_network_params(args).map_err(input)?;
+                let key = capture_key(&params, "requests");
                 let sent = self.send(ctx, "read_network", args, params, None).await;
-                Ok(text_result(sent, "requests", Decoding::Containers))
+                Ok(text_result(sent, key, Decoding::Containers))
             }
             "resize_window" => {
                 let params = params::resize_window_params(args).map_err(input)?;
@@ -763,6 +765,16 @@ fn screenshot_result(
 }
 
 /// A read's answer under `key`.
+/// A read through the debugger answers with the recording's start and its
+/// entries, an object, where the page capture answers with a list.
+fn capture_key<'a>(params: &params::Params, list: &'a str) -> &'a str {
+    if params.get("debugger") == Some(&Value::Bool(true)) {
+        "capture"
+    } else {
+        list
+    }
+}
+
 fn text_result(sent: Result<Sent, ToolError>, key: &str, decoding: Decoding) -> CallToolResult {
     match sent {
         Err(e) => simple_failure(&e),

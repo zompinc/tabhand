@@ -347,6 +347,7 @@ pub fn screenshot_params(args: &Args) -> Result<Params, InputError> {
 /// A bad `level`, `clear` or `pattern`.
 pub fn read_console_params(args: &Args) -> Result<Params, InputError> {
     let mut params = Params::new();
+    debugger_flag(args, &mut params)?;
     if let Some(level) = optional_string("level", args)? {
         if !["all", "log", "warn", "error", "info", "debug"].contains(&level) {
             return Err(invalid(format!(
@@ -369,13 +370,25 @@ pub fn read_console_params(args: &Args) -> Result<Params, InputError> {
 
 /// # Errors
 ///
-/// A bad `type`, `urlPattern`, `status`, `maxResults` or `clear`.
+/// A bad `type`, `urlPattern`, `status`, `maxResults`, `clear` or `debugger`.
 pub fn read_network_params(args: &Args) -> Result<Params, InputError> {
     let mut params = Params::new();
+    let debugger = debugger_flag(args, &mut params)?;
     if let Some(kind) = optional_string("type", args)? {
-        if !["all", "xhr", "fetch", "resource"].contains(&kind) {
+        let types: &[&str] = if debugger {
+            &DEBUGGER_NETWORK_TYPES
+        } else {
+            &["all", "xhr", "fetch", "resource"]
+        };
+        if !types.contains(&kind) {
+            let more = if debugger {
+                ""
+            } else {
+                " Other resource types need debugger: true."
+            };
             return Err(invalid(format!(
-                "Invalid network type: {kind}. Use all, xhr, fetch, or resource."
+                "Invalid network type: {kind}. Use {}.{more}",
+                types.join(", ")
             )));
         }
         params.insert("type".into(), kind.into());
@@ -401,6 +414,35 @@ pub fn read_network_params(args: &Args) -> Result<Params, InputError> {
         params.insert("clear".into(), clear.into());
     }
     Ok(params)
+}
+
+/// The resource types the debugger reports, in lower case, plus `all` and
+/// `resource` (everything but XHR and fetch).
+pub const DEBUGGER_NETWORK_TYPES: [&str; 15] = [
+    "all",
+    "resource",
+    "document",
+    "xhr",
+    "fetch",
+    "script",
+    "stylesheet",
+    "image",
+    "font",
+    "media",
+    "websocket",
+    "eventsource",
+    "manifest",
+    "ping",
+    "other",
+];
+
+/// Copies `debugger` into `params` and says whether it is on.
+fn debugger_flag(args: &Args, params: &mut Params) -> Result<bool, InputError> {
+    let on = optional_bool("debugger", args)?.unwrap_or(false);
+    if on {
+        params.insert("debugger".into(), true.into());
+    }
+    Ok(on)
 }
 
 /// # Errors
@@ -758,6 +800,17 @@ mod tests {
         assert_eq!(t.unwrap().duration, MAX_TRACE_SECONDS);
         assert!(resize_window_params(&args(&json!({"width": 100_000, "height": 1}))).is_err());
         assert!(read_network_params(&args(&json!({"status": 600}))).is_err());
+    }
+
+    #[test]
+    fn debugger_reads_widen_the_network_types() {
+        assert!(read_network_params(&args(&json!({"type": "image"}))).is_err());
+        let p = read_network_params(&args(&json!({"type": "image", "debugger": true}))).unwrap();
+        assert_eq!(p["type"], "image");
+        assert_eq!(p["debugger"], true);
+        assert!(read_network_params(&args(&json!({"debugger": "yes"}))).is_err());
+        let p = read_console_params(&args(&json!({"debugger": false}))).unwrap();
+        assert!(!p.contains_key("debugger"));
     }
 
     #[test]

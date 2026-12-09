@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     args::{Args, InputError, as_integer, as_number},
-    params::{MAX_NETWORK_RESULTS, MAX_PAGE_CHARS, MAX_SNAPSHOT_NODES},
+    params::{DEBUGGER_NETWORK_TYPES, MAX_NETWORK_RESULTS, MAX_PAGE_CHARS, MAX_SNAPSHOT_NODES},
     run_steps::{ALLOWED_TOOLS, MAX_STEPS, MAX_TIMEOUT},
 };
 
@@ -60,6 +60,9 @@ fn force() -> Value {
 }
 fn trusted() -> Value {
     json!({"type": "boolean", "description": "Real input events the page can't tell from a person's, through the browser's debugger (Chromium only, top frame only; the user turns it on in tabhand's options). Use when a page ignores synthetic events."})
+}
+fn debugger_capture(what: &str) -> Value {
+    json!({"type": "boolean", "description": format!("Read the tab's recording through the browser's debugger instead (Chromium only; the user turns it on in tabhand's options). {what} Recording starts with the first such call and stops 5 minutes after the last use; the browser shows its debugging bar meanwhile.")})
 }
 fn snap() -> Value {
     json!({"type": "boolean", "description": "Return snapshot after action"})
@@ -448,6 +451,7 @@ fn build() -> Vec<ToolDef> {
                 json!({
                     "level": {"type": "string", "enum": ["all", "log", "warn", "error", "info", "debug"]},
                     "clear": boolean(),
+                    "debugger": debugger_capture("Adds the browser's own messages (failed loads, blocked content, deprecations) that page scripts never see."),
                     "pattern": {"type": "string", "description": "Bounded regex: literals, dots, anchors, character classes, alternation; no repetitions or groups (max 200 characters)"},
                     "tabId": tab(),
                 }),
@@ -460,14 +464,18 @@ fn build() -> Vec<ToolDef> {
             name: "read_network",
             description: "Read captured XHR/fetch requests; use type resource for resource \
                 timings (no status or headers). Filter with urlPattern (regex), status, and \
-                maxResults (most recent N).",
+                maxResults (most recent N). With debugger: true, every request the tab makes, \
+                with status and headers (secret ones redacted); type is then all, resource, \
+                document, xhr, fetch, script, stylesheet, image, font, media, websocket, \
+                eventsource, manifest, ping or other.",
             schema: object(
                 json!({
-                    "type": {"type": "string", "enum": ["all", "xhr", "fetch", "resource"]},
+                    "type": {"type": "string", "enum": DEBUGGER_NETWORK_TYPES},
                     "urlPattern": {"type": "string", "description": "Bounded regex on URL: literals, dots, anchors, character classes, alternation; no repetitions or groups (max 200 characters)"},
                     "status": {"type": "integer", "description": "Filter by HTTP status code (fetch/xhr only; 0 means network error)"},
                     "maxResults": {"type": "integer", "description": format!("Return at most this many most recent entries (max {MAX_NETWORK_RESULTS})")},
                     "clear": boolean(),
+                    "debugger": debugger_capture("Includes the page load, images and scripts, and failures with their reason."),
                     "tabId": tab(),
                 }),
                 &[],
