@@ -5,14 +5,13 @@ import vm from "node:vm";
 import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-trusted.js and background-page.js with the globals they take
-// from the other background files stubbed. On Chromium the debugger is an
-// optional permission, and until it is granted `browser.debugger` is
-// undefined, just as in a browser that has no debugger at all.
+// from the other background files stubbed.
 function loadScreenshot({ manifest, allSitesGranted = false }) {
     const captured = [];
     const browser = {
         runtime: { getManifest: () => manifest },
         permissions: { contains: async () => false },
+        storage: { onChanged: { addListener() {} } },
         tabs: {
             get: async (tabId) => ({ id: tabId, active: true, windowId: 1 }),
             // Records the call, then stops there: what follows is not tested.
@@ -29,6 +28,7 @@ function loadScreenshot({ manifest, allSitesGranted = false }) {
         navigator: { platform: "" },
         allSitesGranted,
         captures: new Map(),
+        settings: { allowTrustedInput: false },
         SCREENSHOT_TOP_FRAME_ONLY: "",
         requireTopFrameTarget() {},
         ensureTabAccess: async () => {},
@@ -47,10 +47,8 @@ function loadScreenshot({ manifest, allSitesGranted = false }) {
     return { api: context.api, captured };
 }
 
-test("on Chromium without the debugger, a screenshot asks for it instead of failing in the browser", async () => {
-    const { api, captured } = loadScreenshot({
-        manifest: { permissions: [], optional_permissions: ["debugger"] },
-    });
+test("on Chromium with the debugger switch off, a screenshot asks for it instead of failing in the browser", async () => {
+    const { api, captured } = loadScreenshot({ manifest: { permissions: ["debugger"] } });
     await assert.rejects(api.handleScreenshot({ tabId: 7 }), (error) => {
         assert.equal(error.code, "trusted_input_off");
         assert.match(error.message, /options/);
