@@ -372,8 +372,10 @@ pub mod testing {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir =
-            std::env::temp_dir().join(format!("tabhand-test-{}-{nanos:x}", std::process::id()));
+        // Short: the sockets inside must fit `sun_path`, and macOS's temp
+        // directory is already about 50 bytes long.
+        let low = nanos & 0xffff_ffff;
+        let dir = std::env::temp_dir().join(format!("th-{}-{low:x}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
