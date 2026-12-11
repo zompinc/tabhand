@@ -86,10 +86,6 @@ for (const target of ["chromium", "firefox"]) {
   if (testOrigins.length > 0) {
     manifest.host_permissions = testOrigins;
     manifest.name += " (test build)";
-    // Granted at install too, so trusted input runs without the options click.
-    if (manifest.optional_permissions?.includes("debugger")) {
-      manifest.permissions.push("debugger");
-    }
   }
   writeFileSync(
     join(out, "manifest.json"),

@@ -11,8 +11,9 @@
 // detaches it; that tab then refuses trusted input until it navigates, so the
 // user's "stop" is respected.
 //
-// `debugger` is an optional permission the user turns on in the options page.
-// It is not limited by host permissions, so every command is preceded by the
+// The Chromium build asks for `debugger` at install, since Chrome refuses it as
+// an optional permission; tabhand uses it only once the user turns on the
+// switch in the options page. It is not limited by host permissions, so every command is preceded by the
 // same grant check as the content-script tools, and a debugged tab that
 // navigates to an ungranted site is detached at once.
 
@@ -27,10 +28,9 @@ const debuggingRefusedTabs = new Set();
 function trustedUnavailableError() {
     return toolError(
         "trusted_input_off",
-        browser.debugger
+        debuggerOffered()
             ? "Trusted input and screenshots are off. The user turns them on in tabhand's options "
-                + "(\"Trusted input and screenshots\"), which asks the browser for the debugger permission. "
-                + "Use synthetic input (omit trusted) meanwhile."
+                + "(\"Trusted input and screenshots\"). Use synthetic input (omit trusted) meanwhile."
             : "This browser has no debugger API, so trusted input and screenshots through it aren't "
                 + "available. Use synthetic input (omit trusted).",
         "ask_user",
@@ -46,9 +46,13 @@ function debuggingRefusedError() {
     );
 }
 
+// Whether this build has the debugger, whatever the switch says.
+function debuggerOffered() {
+    return (browser.runtime.getManifest().permissions ?? []).includes("debugger");
+}
+
 async function debuggerPermitted() {
-    if (!browser.debugger) return false;
-    return browser.permissions.contains({ permissions: ["debugger"] });
+    return browser.debugger !== undefined && settings.allowTrustedInput;
 }
 
 function scheduleDetach(tabId) {
@@ -101,6 +105,12 @@ if (browser.debugger) {
         if (reason === "canceled_by_user") debuggingRefusedTabs.add(source.tabId);
     });
 }
+
+// Turning the switch off detaches every tab now, not after the idle timeout.
+browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || changes.allowTrustedInput?.newValue !== false) return;
+    for (const tabId of [...debuggedTabs.keys()]) detachDebugger(tabId);
+});
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (!changeInfo.url) return;

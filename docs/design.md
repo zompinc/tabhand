@@ -69,7 +69,7 @@ Every interaction tool has two modes. Synthetic is the default; `trusted: true` 
 
 - Synthetic input covers most forms and buttons. Trusted input is for pages that check `isTrusted`, real `:hover`, and keyboard shortcuts.
 - On Chromium the debugger attaches to one tab only for the call that needs it and detaches after 30 s without use, so the bar shows only while trusted input or network capture is in use. Closing the bar detaches, and that tab refuses trusted input (`trusted_input_stopped`, `ask_user`) until it loads another page.
-- `debugger` is an optional permission, requested from the extension's options page when the user turns trusted input on. A fresh install cannot use it.
+- The Chromium build asks for `debugger` at install, because Chrome refuses it as an optional permission. Install therefore warns that the extension can read and change data on all sites. tabhand uses the debugger only after the user turns on trusted input in the options page (off by default), and turning it off detaches every tab at once.
 - Trusted input reaches the top frame only; an element in an iframe is refused with a hint to use synthetic input. Trusted typing sends one key per character and is capped at 1000 characters. A tab with DevTools open refuses with `debugger_busy`.
 - Firefox has no `debugger` API, so trusted input there goes through the OS, as MCPSafari does on macOS:
   - Windows: `SendInput`; idle from `GetLastInputInfo`; locked session refused.

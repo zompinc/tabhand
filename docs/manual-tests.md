@@ -26,7 +26,7 @@ A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIG
 ## Trusted input and screenshots (Chromium)
 
 1. With "Trusted input and screenshots" off in the options page, `click` with `trusted: true` and `screenshot` fail with `trusted_input_off`. (With "Allow every site" on, `screenshot` still works through `captureVisibleTab`.)
-1. Turn it on: the browser asks for the debugger permission. Accept, and the box stays ticked; refuse, and it unticks.
+1. Installing the extension warns that it can read and change data on all sites and access the page debugger. Turning the switch on asks nothing more, and the same calls work. Turning it off while a tab shows the debugging bar removes the bar at once.
 1. `click` with `trusted: true` on a granted site: the browser shows its "started debugging this browser" bar, the page sees `isTrusted: true`, and the bar goes about 30 s after the last trusted call.
 1. While the bar shows, close it with its Cancel button. The next trusted call on that tab fails with `trusted_input_stopped`; after the tab loads another page, it works again.
 1. Open DevTools on the tab, then make a trusted call: it fails with `debugger_busy`.

@@ -2,7 +2,11 @@
 // profile, and the list of allowed sites.
 
 const api = globalThis.browser;
-const SWITCHES = ["allowNavigateAnywhere", "allowJavascript"];
+const SWITCHES = [
+  "allowNavigateAnywhere",
+  "allowJavascript",
+  "allowTrustedInput",
+];
 
 async function render() {
   const stored = await api.storage.local.get([...SWITCHES, "profileName"]);
@@ -16,24 +20,10 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
-  const trusted = document.getElementById("trustedInput");
-  if (!debuggerOptional()) {
+  // Firefox has no debugger API, so the switch is Chromium's only.
+  if (!debuggerOffered()) {
     document.getElementById("trustedRow").hidden = true;
     document.getElementById("trustedNote").hidden = true;
-  } else {
-    trusted.checked = await api.permissions.contains({
-      permissions: ["debugger"],
-    });
-    // Requested from this click, which is the user gesture the browser needs.
-    trusted.onchange = async () => {
-      if (trusted.checked) {
-        trusted.checked = await api.permissions.request({
-          permissions: ["debugger"],
-        });
-      } else {
-        await api.permissions.remove({ permissions: ["debugger"] });
-      }
-    };
   }
 
   const origins = await allowedSites();
@@ -60,10 +50,11 @@ async function render() {
   }
 }
 
-// Firefox has no debugger API, so the switch is Chromium's only.
-function debuggerOptional() {
-  const optional = api.runtime.getManifest().optional_permissions ?? [];
-  return optional.includes("debugger");
+// Chrome refuses `debugger` as an optional permission, so the Chromium build
+// asks for it at install and this switch decides whether tabhand uses it.
+function debuggerOffered() {
+  const permissions = api.runtime.getManifest().permissions ?? [];
+  return permissions.includes("debugger");
 }
 
 document.getElementById("allowAll").onclick = async () => {
