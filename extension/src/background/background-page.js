@@ -20,7 +20,7 @@ async function handleScreenshot(params) {
     // captures and leaves the hidden page shrunk, so the tab is still brought
     // forward either way.
     const viaDebugger = await debuggerPermitted();
-    if (!viaDebugger && !allSitesGranted && typeof browser.debugger !== "undefined") {
+    if (!viaDebugger && !allSitesGranted && debuggerOffered()) {
         throw trustedUnavailableError();
     }
 
