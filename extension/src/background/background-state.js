@@ -63,7 +63,8 @@ function permissionRequiredError(origin) {
         "permission_required",
         `tabhand isn't allowed on ${site}. Ask the user to click the tabhand button in the browser's `
             + `toolbar while this tab is showing and choose "Allow on this site" (the button shows "!" `
-            + `on tabs waiting for access). Then retry.`,
+            + `on tabs waiting for access). The browser's own site access setting for extensions `
+            + `doesn't count; only this button does. Then retry.`,
         "ask_user",
         true,
     );
