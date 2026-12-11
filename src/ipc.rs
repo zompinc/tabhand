@@ -119,4 +119,17 @@ mod tests {
             }
         });
     }
+
+    // A Unix socket path must fit `sun_path`: 104 bytes on macOS, 108 on
+    // Linux. The hosts directory on macOS is
+    // ~/Library/Application Support/tabhand/run/hosts, 51 bytes for a short
+    // user name.
+    #[test]
+    fn a_socket_name_fits_a_long_home_on_macos() {
+        let dir = std::path::Path::new(
+            "/Users/a-rather-long-user-name/Library/Application Support/tabhand/run/hosts",
+        );
+        let name = new_endpoint_name(dir);
+        assert!(name.len() < 104, "{} bytes: {name}", name.len());
+    }
 }
