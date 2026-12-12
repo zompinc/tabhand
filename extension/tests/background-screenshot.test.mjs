@@ -62,3 +62,30 @@ test("in a browser without a debugger, a screenshot uses the tab capture", async
     await assert.rejects(api.handleScreenshot({ tabId: 7 }), /captured/);
     assert.deepEqual(captured, [1]);
 });
+
+// cropAndScalePng with the canvas stubbed: records which part of the capture
+// is drawn into the output.
+function loadCrop(bitmapWidth, bitmapHeight) {
+    const drawn = [];
+    const context = vm.createContext({
+        atob, btoa, Blob, Uint8Array, String,
+        createImageBitmap: async () => ({ width: bitmapWidth, height: bitmapHeight, close() {} }),
+        OffscreenCanvas: class {
+            constructor(width, height) { Object.assign(this, { width, height }); }
+            getContext() { return { drawImage: (...args) => drawn.push(args.slice(1, 5)) }; }
+            async convertToBlob() { return new Blob([new Uint8Array([1])]); }
+        },
+        toolError(code, message) { return Object.assign(new Error(message), { code }); },
+    });
+    vm.runInContext(`${extensionSource("background-page.js")}
+        globalThis.api = { cropAndScalePng };`, context);
+    return { api: context.api, drawn };
+}
+
+test("an element crop cut short by the viewport's edge keeps its far side where it was", async () => {
+    // At 150%, an element 8 CSS px from the left with 16 px of padding starts
+    // 12 device px before the capture does.
+    const { api, drawn } = loadCrop(1920, 800);
+    await api.cropAndScalePng(btoa("png"), { x: -12, y: 74, width: 350, height: 170 }, 1);
+    assert.deepEqual(drawn, [[0, 74, 338, 170]]);
+});
