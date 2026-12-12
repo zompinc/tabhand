@@ -35,7 +35,7 @@ A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIG
 1. While recording, close the bar: the next `read_network` with `debugger: true` fails with `trusted_input_stopped`, and the earlier records are gone once it works again.
 1. Turn the option off: trusted calls fail with `trusted_input_off` again.
 
-## Trusted input (Firefox on Windows)
+## Trusted input (Firefox on Windows and Linux)
 
 These move the real pointer and type on the real keyboard: run them when nobody needs the machine for a minute.
 
@@ -50,3 +50,5 @@ These move the real pointer and type on the real keyboard: run them when nobody 
 1. `press_key` with `trusted: true` and `Control+w`: it fails with `native_key_refused` and the tab stays open.
 1. A trusted `click` on a link: the result says where the page went, as a synthetic click does.
 1. Two agents making trusted calls at once: one runs after the other, and neither's pointer moves interleave.
+1. Linux, in a real X11 desktop session (the container covers Xvfb only): with fractional scaling, the click lands; with the screen locked, a trusted call fails with `native_input_locked`; after a trusted `type_text` with an accented letter, `xmodmap -pke` shows no keycode left mapped to it.
+1. Linux, in a Wayland session: a trusted call fails with `native_input_unsupported` saying Wayland isn't supported, and the pointer doesn't move.

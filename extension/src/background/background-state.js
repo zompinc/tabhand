@@ -390,9 +390,12 @@ const settings = {
 async function loadSettings() {
     const stored = await browser.storage.local.get(Object.keys(settings));
     for (const key of Object.keys(settings)) settings[key] = stored[key] === true;
-    // A test build (TEST_GRANTS filled in) starts with the debugger on, so an
-    // automated run needs no click in the options page.
-    if (TEST_GRANTS.length > 0 && stored.allowTrustedInput === undefined) settings.allowTrustedInput = true;
+    // A test build (TEST_GRANTS filled in) starts with the debugger and real
+    // input on, so an automated run needs no click in the options page.
+    if (TEST_GRANTS.length > 0) {
+        if (stored.allowTrustedInput === undefined) settings.allowTrustedInput = true;
+        if (stored.allowNativeInput === undefined) settings.allowNativeInput = true;
+    }
 }
 
 // `navigate` and `tabs_create` may open only granted sites unless the user has

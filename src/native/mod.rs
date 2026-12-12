@@ -3,8 +3,8 @@
 //!
 //! The extension works out what to send and where (a plan); this module
 //! checks it is safe to take over the user's pointer and keyboard, sends it,
-//! and stops if the user takes them back. Only Windows so far: elsewhere every
-//! call is refused as unsupported.
+//! and stops if the user takes them back. Windows (`SendInput`) and Linux on
+//! `X11` (`XTest`); elsewhere, Wayland included, every call is refused.
 //!
 //! Before anything is sent: the screen must not be locked, the user must have
 //! left the mouse and keyboard alone for [`IDLE_NEEDED`], the browser must own
@@ -17,9 +17,14 @@ mod windows;
 #[cfg(windows)]
 use windows as sys;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+use x11 as sys;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod unsupported;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use unsupported as sys;
 
 use std::{fs::File, path::Path, time::Duration};
@@ -141,6 +146,9 @@ pub struct Session {
     expected: Option<Point>,
     /// Where the pointer was before, to put it back.
     start: Option<Point>,
+    /// This session holds the left button down (a drag), which grabs the
+    /// pointer for the window under it.
+    button_down: bool,
 }
 
 impl Session {
@@ -156,10 +164,12 @@ impl Session {
         browser_pid: u32,
         target: Option<Point>,
     ) -> Result<Self, ToolError> {
-        if !cfg!(windows) {
+        if let Some(why) = sys::unavailable() {
             return Err(ToolError::new(
                 "native_input_unsupported",
-                "Trusted input in Firefox is only available on Windows so far. Omit trusted to use synthetic input.",
+                format!(
+                    "Trusted input in Firefox can't run here: {why} Omit trusted to use synthetic input."
+                ),
                 "fix_input",
             ));
         }
@@ -170,6 +180,7 @@ impl Session {
             browser_pid,
             expected: None,
             start: sys::cursor(),
+            button_down: false,
         };
         session.check_front()?;
         if let Some(point) = target {
@@ -189,6 +200,16 @@ impl Session {
             return Err(refused(
                 "native_input_not_front",
                 "Firefox is not the window in front, so nothing more was sent: real input goes to whatever is in front. Ask the user to bring Firefox forward, or omit trusted to use synthetic input.",
+            ));
+        }
+        // The pointer is grabbed by Firefox itself while this session's drag
+        // holds the button, so only the keyboard is checked then.
+        if let Some(device) = sys::grabbed(!self.button_down) {
+            return Err(refused(
+                "native_input_grabbed",
+                format!(
+                    "Another program holds the {device} (a screen locker, an open menu or a dialog), so nothing more was sent: real input would go to it. Ask the user to unlock the screen or close what holds it, or omit trusted to use synthetic input."
+                ),
             ));
         }
         Ok(())
@@ -262,6 +283,7 @@ impl Session {
         const STEPS: i32 = 12;
         self.check_user()?;
         posted(sys::left_button(true))?;
+        self.button_down = true;
         let mut result = Ok(());
         for step in 1..=STEPS {
             let point = Point {
@@ -276,6 +298,7 @@ impl Session {
         }
         // Released whatever happened, so the button is never left held down.
         let released = posted(sys::left_button(false));
+        self.button_down = false;
         result.and(released)
     }
 
@@ -289,6 +312,12 @@ impl Session {
         // The pointer is not this session's to move here, so the user moving
         // it is measured from where it is now.
         self.expected = sys::cursor();
+        let result = self.send_keys(steps).await;
+        sys::end_keys();
+        result
+    }
+
+    async fn send_keys(&mut self, steps: &[KeyStep]) -> Result<(), ToolError> {
         let mut since_check = CHECK_EVERY;
         for step in steps {
             match step {
@@ -311,10 +340,7 @@ impl Session {
                             '\t' => self.key(VK_TAB, 0).await?,
                             '\r' => {}
                             _ => {
-                                let mut units = [0u16; 2];
-                                for unit in ch.encode_utf16(&mut units) {
-                                    posted(sys::unicode(*unit))?;
-                                }
+                                posted(sys::type_char(ch))?;
                                 tokio::time::sleep(KEY_PAUSE).await;
                             }
                         }
@@ -365,7 +391,7 @@ fn posted(ok: bool) -> Result<(), ToolError> {
     } else {
         Err(ToolError::new(
             "native_input_blocked",
-            "Windows refused the input (another program, such as an elevated window in front, can block it). Omit trusted to use synthetic input.",
+            "The system refused the input (on Windows, an elevated window in front blocks it; on X11, a key the keyboard map lacks). Omit trusted to use synthetic input.",
             "ask_user",
         ))
     }

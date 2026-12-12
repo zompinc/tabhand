@@ -252,10 +252,28 @@ pub fn key(vk: u16, down: bool) -> bool {
     send(&[key_input(vk, 0, flags)])
 }
 
-/// One UTF-16 unit typed as text, whatever the keyboard layout.
-pub fn unicode(unit: u16) -> bool {
-    send(&[
-        key_input(0, unit, KEYEVENTF_UNICODE),
-        key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-    ])
+/// One character typed as text, whatever the keyboard layout: each of its
+/// UTF-16 units as a Unicode key.
+pub fn type_char(ch: char) -> bool {
+    let mut units = [0u16; 2];
+    ch.encode_utf16(&mut units).iter().all(|&unit| {
+        send(&[
+            key_input(0, unit, KEYEVENTF_UNICODE),
+            key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+        ])
+    })
+}
+
+/// Windows puts a locked or secure screen on another desktop, which
+/// `locked` sees; no other program's hold on the input needs checking.
+pub fn grabbed(_pointer: bool) -> Option<&'static str> {
+    None
+}
+
+/// Nothing to undo after typing on Windows.
+pub fn end_keys() {}
+
+/// Native input always runs on Windows.
+pub fn unavailable() -> Option<String> {
+    None
 }

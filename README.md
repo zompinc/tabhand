@@ -4,7 +4,7 @@ Let an AI agent work in the browser you already use: your real, signed-in Chrome
 
 tabhand is an MCP server plus a browser extension. Each MCP client starts its own `tabhand` server. The browser starts a `tabhand` native host for the extension, and servers reach it over a named pipe or Unix socket that only your user can open; there is no network port. Sites are off-limits until you grant them from the toolbar button.
 
-Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots, console and network capture, dialogs and `run_steps` work in Chromium browsers. Trusted input in Firefox works on Windows, through the real mouse and keyboard. File upload and Firefox trusted input on Linux are next. See [docs/design.md](docs/design.md).
+Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots, console and network capture, dialogs and `run_steps` work in Chromium browsers. Trusted input in Firefox works on Windows and on Linux under X11, through the real mouse and keyboard. File upload is next. See [docs/design.md](docs/design.md).
 
 Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the same for Safari on macOS.
 
@@ -25,6 +25,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm test                          # the extension's tests, under Node
 pnpm run typecheck                 # tsc over the extension's JavaScript
+```
+
+Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, tabhand and the test build of the extension), with Podman or Docker, from the repo root:
+
+```sh
+podman build -f tests/linux/Dockerfile -t tabhand-linux-e2e .
+podman run --rm tabhand-linux-e2e              # SCALE=2 with -e for twice the pixel density
 ```
 
 ## Run

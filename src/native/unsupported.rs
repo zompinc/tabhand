@@ -1,5 +1,5 @@
-//! Platforms without native input yet. `Session::begin` refuses before any of
-//! these is reached; they exist so the module compiles everywhere.
+//! Platforms without native input yet (macOS). `Session::begin` refuses
+//! before any of the others is reached; they exist so the module compiles.
 
 use std::time::Duration;
 
@@ -32,6 +32,13 @@ pub fn left_button(_down: bool) -> bool {
 pub fn key(_vk: u16, _down: bool) -> bool {
     false
 }
-pub fn unicode(_unit: u16) -> bool {
+pub fn type_char(_ch: char) -> bool {
     false
+}
+pub fn end_keys() {}
+pub fn grabbed(_pointer: bool) -> Option<&'static str> {
+    None
+}
+pub fn unavailable() -> Option<String> {
+    Some("it is only available on Windows and Linux (X11) so far.".to_owned())
 }
