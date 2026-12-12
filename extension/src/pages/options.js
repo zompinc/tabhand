@@ -2,7 +2,11 @@
 // profile, and the list of allowed sites.
 
 const api = globalThis.browser;
-const SWITCHES = ["allowNavigateAnywhere", "allowJavascript"];
+const SWITCHES = [
+  "allowNavigateAnywhere",
+  "allowJavascript",
+  "allowTrustedInput",
+];
 
 async function render() {
   const stored = await api.storage.local.get([...SWITCHES, "profileName"]);
@@ -15,6 +19,12 @@ async function render() {
   name.value = stored.profileName ?? "";
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
+
+  // Firefox has no debugger API, so the switch is Chromium's only.
+  if (!debuggerOffered()) {
+    document.getElementById("trustedRow").hidden = true;
+    document.getElementById("trustedNote").hidden = true;
+  }
 
   const origins = await allowedSites();
   const list = document.getElementById("sites");
@@ -38,6 +48,13 @@ async function render() {
     li.textContent = "None";
     list.append(li);
   }
+}
+
+// Chrome refuses `debugger` as an optional permission, so the Chromium build
+// asks for it at install and this switch decides whether tabhand uses it.
+function debuggerOffered() {
+  const permissions = api.runtime.getManifest().permissions ?? [];
+  return permissions.includes("debugger");
 }
 
 document.getElementById("allowAll").onclick = async () => {

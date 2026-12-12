@@ -39,6 +39,19 @@
       Script in a signed-in page can read anything there and send it anywhere.
     </p>
 
+    <p id="trustedRow">
+      <label
+        ><input type="checkbox" id="allowTrustedInput" /> Trusted input and
+        screenshots on allowed sites</label
+      >
+    </p>
+    <p class="meta" id="trustedNote">
+      Clicks and keys the page can't tell from yours, and pictures of the page,
+      sent through the browser's debugger. While an agent uses it, the browser
+      shows a "started debugging this browser" bar; closing the bar stops it on
+      that tab.
+    </p>
+
     <h2>Allowed sites</h2>
     <ul id="sites"></ul>
     <p>

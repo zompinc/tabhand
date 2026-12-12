@@ -138,6 +138,15 @@ async function routeAction(action, params, serverPort) {
         }
     }
     if (action === "get_network_requests") return readNetworkRequests(params.tabId, params);
+    // `trusted` sends real input events through the debugger instead of
+    // synthetic ones from the content script (background-trusted.js).
+    const trusted = params.trusted === true ? TRUSTED_HANDLERS.get(action) : undefined;
+    if (typeof trusted === "function") {
+        const startsLoad = LOAD_STARTING_ACTIONS.get(action);
+        return typeof startsLoad === "function" && startsLoad(params)
+            ? dispatchAndSettle(action, params, (_, current) => trusted(current))
+            : trusted(params);
+    }
     if (CONTENT_ACTIONS.has(action)) {
         const startsLoad = LOAD_STARTING_ACTIONS.get(action);
         return typeof startsLoad === "function" && startsLoad(params)

@@ -109,7 +109,7 @@ const NAVIGATION_START_WINDOW_MS = 400;
 // not replayed. Its no-navigation countdown starts when the action returns
 // instead, so a slow dispatch (a frame search, a permission probe) does not use
 // up the window.
-async function dispatchAndSettle(action, params) {
+async function dispatchAndSettle(action, params, dispatch = dispatchToContent) {
     const tabId = params.tabId;
     // Before the tab is read, so a tab that has not been granted is refused as
     // `permission_required` here instead of spending the read's deadline first.
@@ -130,7 +130,7 @@ async function dispatchAndSettle(action, params) {
         let result;
         let replyLost = null;
         try {
-            result = await dispatchToContent(action, params);
+            result = await dispatch(action, params);
         } catch (err) {
             // The action's own failure is the answer. The watcher still has to
             // be let go, and nothing is left to read what it settles with.

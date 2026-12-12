@@ -324,6 +324,26 @@ pub fn javascript_params(args: &Args) -> Result<Params, InputError> {
 
 /// # Errors
 ///
+/// A bad `uid`, `selector`, `padding` or `scale`. `filePath` and `inline`
+/// stay with the server.
+pub fn screenshot_params(args: &Args) -> Result<Params, InputError> {
+    let mut params = strings(args, &["uid", "selector"])?;
+    let padding = optional_number("padding", args)?.unwrap_or(16.0);
+    if !(0.0..=200.0).contains(&padding) {
+        return Err(invalid("padding must be between 0 and 200"));
+    }
+    params.insert("padding".into(), json!(padding));
+    if let Some(scale) = optional_number("scale", args)? {
+        if !(0.1..=1.0).contains(&scale) {
+            return Err(invalid("scale must be between 0.1 and 1"));
+        }
+        params.insert("scale".into(), json!(scale));
+    }
+    Ok(params)
+}
+
+/// # Errors
+///
 /// A bad `level`, `clear` or `pattern`.
 pub fn read_console_params(args: &Args) -> Result<Params, InputError> {
     let mut params = Params::new();

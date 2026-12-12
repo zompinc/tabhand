@@ -14,6 +14,16 @@ async function handleScreenshot(params) {
     await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
 
+    // Chromium's captureVisibleTab needs every site granted, not just this
+    // one; with the debugger on, CDP captures the tab instead. CDP could also
+    // capture a tab in the background, but in Edge 158 that hangs after a few
+    // captures and leaves the hidden page shrunk, so the tab is still brought
+    // forward either way.
+    const viaDebugger = await debuggerPermitted();
+    if (!viaDebugger && !allSitesGranted && typeof browser.debugger !== "undefined") {
+        throw trustedUnavailableError();
+    }
+
     // captureVisibleTab captures the active tab in a window, so a tab in the
     // background is brought forward for the capture, and the tab that was
     // showing is put back afterwards rather than left hidden behind it.
@@ -24,7 +34,7 @@ async function handleScreenshot(params) {
         await delay(300);
     }
     try {
-        return await captureShowingTab(params, tabId, tab);
+        return await captureShowingTab(params, tabId, tab, viaDebugger);
     } finally {
         if (previouslyShowing !== null) await giveFrontTabBack(tab.windowId, tabId, previouslyShowing);
     }
@@ -52,7 +62,7 @@ async function giveFrontTabBack(windowId, tabId, previousTabId) {
     }
 }
 
-async function captureShowingTab(params, tabId, tab) {
+async function captureShowingTab(params, tabId, tab, viaDebugger) {
     // Context before the frame: a page that loses focus between the two reads
     // then produces a warning about a good frame rather than an all-clear on a
     // stale one.
@@ -75,18 +85,66 @@ async function captureShowingTab(params, tabId, tab) {
     // so a stale tab is not captured, and after, so a switch during the capture
     // does not return another page's pixels under this tab's metadata.
     await assertTabShowing(tabId, tab.windowId, "the screenshot");
-    const dataUrl = await withPermissionDeadline(
-        browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }),
-        tabId
-    );
+    const image = viaDebugger
+        ? await captureWithDebugger(tabId)
+        : (await withPermissionDeadline(
+            browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }),
+            tabId
+        )).replace(/^data:image\/\w+;base64,/, "");
     await assertTabShowing(tabId, tab.windowId, "the screenshot");
 
+    // The capture is the whole viewport in device pixels; an element is cut
+    // out of it here, with its padding.
+    const dpr = context.devicePixelRatio || 1;
+    const padding = screenshotPadding(params);
+    const crop = target
+        ? {
+            x: (target.x - padding) * dpr,
+            y: (target.y - padding) * dpr,
+            width: (target.width + 2 * padding) * dpr,
+            height: (target.height + 2 * padding) * dpr,
+        }
+        : null;
     return {
-        // Raw base64, data URI prefix stripped
-        image: dataUrl.replace(/^data:image\/\w+;base64,/, ""),
+        image: await cropAndScalePng(image, crop, screenshotScale(params)),
+        via: viaDebugger ? "debugger" : "captureVisibleTab",
         ...context,
         ...(target ? { target } : {}),
     };
+}
+
+const MAX_SCREENSHOT_PADDING = 200;
+
+function screenshotPadding(params) {
+    return Math.min(Math.max(Number(params.padding ?? 16), 0), MAX_SCREENSHOT_PADDING);
+}
+
+function screenshotScale(params) {
+    return Math.min(Math.max(Number(params.scale ?? 1), 0.1), 1);
+}
+
+// Cuts `crop` (device pixels, clamped to the image) out of a base64 PNG and
+// shrinks it by `scale`, in the service worker with OffscreenCanvas. Done
+// here rather than with CDP's clip.scale, which on a background tab hangs
+// and leaves the tab's hidden view shrunk until it is shown (Edge 158).
+async function cropAndScalePng(base64, crop, scale) {
+    if (!crop && scale === 1) return base64;
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const x = Math.max(0, Math.floor(crop?.x ?? 0));
+    const y = Math.max(0, Math.floor(crop?.y ?? 0));
+    const width = Math.min(bitmap.width - x, Math.ceil(crop?.width ?? bitmap.width));
+    const height = Math.min(bitmap.height - y, Math.ceil(crop?.height ?? bitmap.height));
+    if (width <= 0 || height <= 0) {
+        throw toolError("target_not_visible", "The element is outside the captured viewport", "take_snapshot");
+    }
+    const out = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    out.getContext("2d").drawImage(bitmap, x, y, width, height, 0, 0, out.width, out.height);
+    bitmap.close();
+    const png = new Uint8Array(await (await out.convertToBlob({ type: "image/png" })).arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < png.length; i += 0x8000) binary += String.fromCharCode(...png.subarray(i, i + 0x8000));
+    return btoa(binary);
 }
 
 // Viewport, scale, visibility, and focus at capture time. Safari does not
