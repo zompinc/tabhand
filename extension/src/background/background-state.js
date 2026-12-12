@@ -261,6 +261,17 @@ async function expectGrants(patterns) {
 
 // After the browser reports a grant: each grant still expected that the
 // browser now holds joins the user's choices.
+// A site the user stops allowing is no longer expected either. Chrome keeps
+// granting every site the content scripts match, so an expectation left over
+// from an earlier allow would otherwise restore the site at the next grant.
+async function forgetExpectedGrants(patterns) {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    /** @type {Record<string, number>} */
+    const expected = { .../** @type {object} */ (stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    for (const pattern of patterns) delete expected[pattern];
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+}
+
 async function recordExpectedGrants() {
     const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
     const expected = stored[EXPECTED_GRANTS_KEY] ?? {};
