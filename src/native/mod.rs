@@ -132,6 +132,7 @@ fn one() -> u8 {
 const MODIFIER_KEYS: [(u8, u16); 4] = [(1, 0x12), (2, 0x11), (4, 0x5B), (8, 0x10)];
 const VK_RETURN: u16 = 0x0D;
 const VK_TAB: u16 = 0x09;
+const VK_SHIFT: u16 = 0x10;
 
 fn refused(code: &str, message: impl Into<String>) -> ToolError {
     ToolError::new(code, message, "ask_user")
@@ -313,6 +314,20 @@ impl Session {
         // it is measured from where it is now.
         self.expected = sys::cursor();
         let result = self.send_keys(steps).await;
+        sys::end_keys();
+        result
+    }
+
+    /// Presses and releases Shift, which types nothing anywhere, so the page
+    /// can show that real keys reach it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::move_to`].
+    pub async fn tap_shift(&mut self) -> Result<(), ToolError> {
+        self.expected = sys::cursor();
+        self.check_front()?;
+        let result = self.key(VK_SHIFT, 0).await;
         sys::end_keys();
         result
     }

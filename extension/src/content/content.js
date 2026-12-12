@@ -9,7 +9,7 @@
     const mcp = window.__tabhand;
     if (!mcp || mcp.loaded.has("dispatch")) return;
     mcp.loaded.add("dispatch");
-    const { addFileChunk, clickElement, discardFiles, dragElement, dropFile, elementRect, findElements, formInput, getConsoleMessages, getNetworkRequests, getPageText, handleDialog, hoverElement, nativePointerCheck, nativePointerPoints, prepareNativeInput, prepareNativeKey, pressKey, readPage, scrollPage, selectOption, setFrameId, stageFiles, startTrace, stopTrace, takeSnapshot, typeText, uploadFile, waitFor } = mcp;
+    const { addFileChunk, clickElement, discardFiles, dragElement, dropFile, elementRect, findElements, formInput, getConsoleMessages, getNetworkRequests, getPageText, handleDialog, hoverElement, nativeKeyCheck, nativePointerCheck, nativePointerPoints, prepareNativeInput, prepareNativeKey, pressKey, readPage, scrollPage, selectOption, setFrameId, stageFiles, startTrace, stopTrace, takeSnapshot, typeText, uploadFile, waitFor } = mcp;
 
     // --- Message Handler ---------------------------------------------
 
@@ -83,6 +83,8 @@
                 return nativePointerPoints(params);
             case "native_pointer_check":
                 return nativePointerCheck();
+            case "native_key_check":
+                return nativeKeyCheck();
             case "prepare_native_key":
                 return prepareNativeKey(params);
             case "upload_file":

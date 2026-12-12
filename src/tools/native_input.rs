@@ -1,8 +1,8 @@
 //! Firefox's trusted input: the extension answers a `trusted` call with a
 //! plan, and the server carries it out as real operating-system input through
 //! [`crate::native`], between the page's load watch (`native_arm`,
-//! `native_settle`) and its report of where the pointer landed
-//! (`native_pointer_check`).
+//! `native_settle`) and its reports of where the pointer landed
+//! (`native_pointer_check`) and that keys reach it (`native_key_check`).
 
 use std::time::Duration;
 
@@ -30,13 +30,55 @@ struct KeysSeen {
     in_frame: bool,
 }
 
-/// Makes sure the page gets the keys before any are typed. Currently it
-/// checks nothing.
-async fn confirm_keyboard(
-    _tap: impl AsyncFnMut() -> Result<(), ToolError>,
-    _seen: impl AsyncFnMut() -> Option<KeysSeen>,
-) -> Result<(), ToolError> {
-    Ok(())
+/// How long the page has to see a tap of Shift before typing is called off.
+const KEYS_WAIT: Duration = Duration::from_secs(1);
+/// How long a tap is waited for before Shift is tapped again.
+const KEYS_RETAP: Duration = Duration::from_millis(150);
+const KEYS_POLL: Duration = Duration::from_millis(30);
+
+/// Makes sure the page gets real keys before any are typed: `tap` presses
+/// Shift, which types nothing anywhere, until `seen` shows the page counted
+/// one. Right after a load Firefox drops the first keys it gets, and with its
+/// address bar or a panel holding the keyboard the text would go there.
+/// The two halves of [`confirm_keyboard`]: the real Shift tap, and the page's
+/// count of keys.
+trait KeyProbe {
+    fn tap(&mut self) -> impl Future<Output = Result<(), ToolError>> + Send;
+    fn seen(&mut self) -> impl Future<Output = Option<KeysSeen>> + Send;
+}
+
+async fn confirm_keyboard(probe: &mut impl KeyProbe) -> Result<(), ToolError> {
+    // An extension without the count, or a keyboard in a frame, can't show
+    // it; the keys go as before.
+    let Some(before) = probe.seen().await else {
+        return Ok(());
+    };
+    if before.in_frame {
+        return Ok(());
+    }
+    let deadline = tokio::time::Instant::now() + KEYS_WAIT;
+    loop {
+        probe.tap().await?;
+        let retap = tokio::time::Instant::now() + KEYS_RETAP;
+        while tokio::time::Instant::now() < retap {
+            tokio::time::sleep(KEYS_POLL).await;
+            if probe
+                .seen()
+                .await
+                .is_some_and(|now| now.count > before.count)
+            {
+                return Ok(());
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    Err(ToolError::new(
+        "native_input_keys_elsewhere",
+        "Real keys sent to Firefox don't reach the page (its address bar, a menu or a panel may have the keyboard), so nothing was typed. Ask the user to click in the page, or omit trusted to use synthetic input.",
+        "ask_user",
+    ))
 }
 
 /// The plan in a reply, which arrives as an object or as JSON text.
@@ -148,6 +190,13 @@ impl Tools {
     ) -> Result<String, ToolError> {
         match plan {
             Plan::Keys { steps } => {
+                confirm_keyboard(&mut LiveProbe {
+                    tools: self,
+                    ctx,
+                    args,
+                    session,
+                })
+                .await?;
                 session.keys(steps).await?;
                 Ok(format!(
                     "Trusted keyboard input ({} step(s)) sent",
@@ -263,6 +312,36 @@ impl Tools {
     }
 }
 
+/// The real keyboard, and the page's count from `native_key_check`.
+struct LiveProbe<'a> {
+    tools: &'a Tools,
+    ctx: &'a CallCtx,
+    args: &'a Args,
+    session: &'a mut Session,
+}
+
+impl KeyProbe for LiveProbe<'_> {
+    async fn tap(&mut self) -> Result<(), ToolError> {
+        self.session.tap_shift().await
+    }
+
+    async fn seen(&mut self) -> Option<KeysSeen> {
+        let sent = self
+            .tools
+            .send(self.ctx, "native_key_check", self.args, Params::new(), None)
+            .await
+            .ok()?;
+        let object = data_object(&sent.reply)?;
+        Some(KeysSeen {
+            count: object.get("count")?.as_u64()?,
+            in_frame: object
+                .get("inFrame")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
 /// A reply's data as an object, parsed when it came as JSON text.
 fn data_object(reply: &Reply) -> Option<Map<String, Value>> {
     match reply.data.as_ref()? {
@@ -274,30 +353,36 @@ fn data_object(reply: &Reply) -> Option<Map<String, Value>> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
     /// Runs `confirm_keyboard` against a page that sees the `n`th tap, counting
     /// from 1 (never, for 0), and answers how many taps were sent.
     async fn confirm_against(seen_on_tap: u64, in_frame: bool) -> (Result<(), ToolError>, u64) {
-        let taps = Cell::new(0);
-        let result = confirm_keyboard(
-            async || {
-                taps.set(taps.get() + 1);
-                Ok(())
-            },
-            async || {
-                let count = if seen_on_tap > 0 && taps.get() >= seen_on_tap {
-                    5
-                } else {
-                    4
-                };
-                Some(KeysSeen { count, in_frame })
-            },
-        )
-        .await;
-        (result, taps.get())
+        struct Page {
+            taps: u64,
+            seen_on_tap: u64,
+            in_frame: bool,
+        }
+        impl KeyProbe for Page {
+            fn tap(&mut self) -> impl Future<Output = Result<(), ToolError>> {
+                self.taps += 1;
+                std::future::ready(Ok(()))
+            }
+            fn seen(&mut self) -> impl Future<Output = Option<KeysSeen>> {
+                let seen = self.seen_on_tap > 0 && self.taps >= self.seen_on_tap;
+                std::future::ready(Some(KeysSeen {
+                    count: if seen { 5 } else { 4 },
+                    in_frame: self.in_frame,
+                }))
+            }
+        }
+        let mut page = Page {
+            taps: 0,
+            seen_on_tap,
+            in_frame,
+        };
+        let result = confirm_keyboard(&mut page).await;
+        (result, page.taps)
     }
 
     #[tokio::test]
