@@ -239,22 +239,21 @@ impl Tools {
 
     async fn tabs_create(&self, ctx: &CallCtx, args: &Args) -> Outcome {
         let params = params::tabs_create_params(args).map_err(|e| input_failure(&e))?;
-        // A named tab's window gets the new tab, so `send` passes it on; with
-        // none, the profile is still chosen here, since the new tab's handle
-        // needs it.
+        // A named tab only says which window gets the new tab, so it goes as a
+        // parameter, not through `send`: that would report it as the tab acted
+        // on and pin a batch's later steps to it, and it is likely the user's.
+        // With none, the profile is still chosen here, since the new tab's
+        // handle needs it.
         let named = TabHandle::resolve(args.get("tabId")).map_err(|e| input_failure(&e))?;
-        let (browser, sent) = if let Some(h) = named {
-            (
-                h.browser,
-                self.send(ctx, "tabs_create", args, params, None).await,
-            )
+        let mut params = params;
+        let browser = if let Some(h) = named {
+            params.insert("tabId".into(), json!(h.tab));
+            self.bridge.refresh().await;
+            h.browser
         } else {
-            let browser = self.resolve_browser(ctx).await?;
-            (
-                browser,
-                self.send_to(ctx, browser, "tabs_create", params).await,
-            )
+            self.resolve_browser(ctx).await?
         };
+        let sent = self.send_to(ctx, browser, "tabs_create", params).await;
         Ok(tab_result(sent, browser))
     }
 
@@ -391,6 +390,11 @@ impl Tools {
         };
         let args = pinned(args, trace.as_ref().and_then(|t| t.tab));
         let sent = self.send(ctx, method, &args, params, None).await;
+        // Firefox answers a trusted call with a plan for real input.
+        let sent = match sent {
+            Ok(sent) => self.carry_out_native(ctx, method, sent).await,
+            Err(e) => Err(e),
+        };
         self.result_after_action(ctx, sent, &args, trace).await
     }
 

@@ -192,6 +192,15 @@ impl Bridge {
         list
     }
 
+    /// The record of the connected host with profile handle `handle`.
+    pub async fn record(&self, handle: &str) -> Option<HostRecord> {
+        let hosts = self.hosts.lock().await;
+        hosts
+            .values()
+            .find(|h| h.record.handle == handle)
+            .map(|h| h.record.clone())
+    }
+
     async fn connect(&self, record: HostRecord) -> std::io::Result<Arc<HostConn>> {
         let stream = Arc::new(ipc::connect(&record.endpoint).await?);
         let mut send = &*stream;

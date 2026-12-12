@@ -408,6 +408,7 @@ const REPEAT_SAFE_ACTIONS = new Set([
     "find",
     "element_rect",
     "native_pointer_points",
+    "native_pointer_check",
     "prepare_native_input",
     "prepare_native_key",
     "wait",

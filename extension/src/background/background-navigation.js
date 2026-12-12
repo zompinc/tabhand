@@ -110,7 +110,27 @@ const NAVIGATION_START_WINDOW_MS = 400;
 // instead, so a slow dispatch (a frame search, a permission probe) does not use
 // up the window.
 async function dispatchAndSettle(action, params, dispatch = dispatchToContent) {
-    const tabId = params.tabId;
+    const watch = await armSettle(params.tabId);
+    let result;
+    let replyLost = null;
+    try {
+        result = await dispatch(action, params);
+    } catch (err) {
+        // The action's own failure is the answer. The watcher still has to
+        // be let go, and nothing is left to read what it settles with.
+        if (err.code !== REPLY_LOST_CODE) {
+            watch.abandon();
+            throw err;
+        }
+        replyLost = err;
+    }
+    return watch.finish(action, result, replyLost);
+}
+
+// The watch `dispatchAndSettle` keeps around one interaction, armed before it
+// runs. Firefox's trusted input arms it in one request and finishes it in
+// another, with the server's real input in between (background-native.js).
+async function armSettle(tabId) {
     // Before the tab is read, so a tab that has not been granted is refused as
     // `permission_required` here instead of spending the read's deadline first.
     await ensureTabAccess(tabId);
@@ -126,33 +146,28 @@ async function dispatchAndSettle(action, params, dispatch = dispatchToContent) {
     // only as a tab.
     const loadWatch = watchForLoadStart(tabId);
 
-    try {
-        let result;
-        let replyLost = null;
-        try {
-            result = await dispatch(action, params);
-        } catch (err) {
-            // The action's own failure is the answer. The watcher still has to
-            // be let go, and nothing is left to read what it settles with.
-            if (err.code !== REPLY_LOST_CODE) {
-                settled.catch(() => {});
-                throw err;
-            }
-            replyLost = err;
-        } finally {
+    return {
+        abandon() {
             actionReturned();
-        }
-
-        // The click has happened by now, so nothing about waiting for its load
-        // may turn it into a failure: a tab that closed itself, or a final read
-        // that never returned, only costs the report of where the page went.
-        const afterTab = await withDeadline(settled, LOAD_TIMEOUT_MS + PERMISSION_PROBE_TIMEOUT_MS)
-            .catch(() => null);
-        if (replyLost) return resolveLostReply(replyLost, action, beforeTab, afterTab, loadWatch.sawLoad());
-        return withNavigationNote(result, beforeTab, afterTab);
-    } finally {
-        loadWatch.stop();
-    }
+            settled.catch(() => {});
+            loadWatch.stop();
+        },
+        async finish(action, result, replyLost = null) {
+            actionReturned();
+            try {
+                // The click has happened by now, so nothing about waiting for
+                // its load may turn it into a failure: a tab that closed
+                // itself, or a final read that never returned, only costs the
+                // report of where the page went.
+                const afterTab = await withDeadline(settled, LOAD_TIMEOUT_MS + PERMISSION_PROBE_TIMEOUT_MS)
+                    .catch(() => null);
+                if (replyLost) return resolveLostReply(replyLost, action, beforeTab, afterTab, loadWatch.sawLoad());
+                return withNavigationNote(result, beforeTab, afterTab);
+            } finally {
+                loadWatch.stop();
+            }
+        },
+    };
 }
 
 // The page went away without answering. That is what an interaction that

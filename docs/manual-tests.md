@@ -34,3 +34,19 @@ A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIG
 1. `read_network` with `debugger: true` on a granted tab: the bar shows, the answer says recording started. Reload the page and read again: the page load is listed with its status and headers, and `cookie` or `authorization` read `[redacted]`. The bar stays about 5 minutes after the last such read, not 30 s.
 1. While recording, close the bar: the next `read_network` with `debugger: true` fails with `trusted_input_stopped`, and the earlier records are gone once it works again.
 1. Turn the option off: trusted calls fail with `trusted_input_off` again.
+
+## Trusted input (Firefox on Windows)
+
+These move the real pointer and type on the real keyboard: run them when nobody needs the machine for a minute.
+
+1. With "Let agents use the real mouse and keyboard" off in the options page, `click` with `trusted: true` fails with `trusted_input_off` and the pointer doesn't move.
+1. Turn it on. With the tab in front, `click` with `trusted: true` on a button: the pointer moves onto it, the page sees `isTrusted: true`, and the pointer goes back where it was.
+1. Do the same at 125% or 150% display scale, and at a page zoom other than 100%: the click lands on the button.
+1. `hover` with `trusted: true` on an element with a CSS `:hover` style: the style shows and the pointer stays there.
+1. `type_text` with `trusted: true` into a field, with text that has an accented letter, while the keyboard layout is not English: the field holds exactly that text.
+1. Move the mouse right before a trusted call: it waits until the mouse has been still for 5 s, then runs. Keep moving it for 20 s: the call fails with `native_input_user_active`.
+1. Start a long trusted `type_text` and move the mouse during it: typing stops with `native_input_interrupted`.
+1. Bring another window to the front, then make a trusted call: it fails with `native_input_not_front`. Cover the target element with another always-on-top window: it fails with `native_input_covered` and nothing is clicked.
+1. `press_key` with `trusted: true` and `Control+w`: it fails with `native_key_refused` and the tab stays open.
+1. A trusted `click` on a link: the result says where the page went, as a synthetic click does.
+1. Two agents making trusted calls at once: one runs after the other, and neither's pointer moves interleave.

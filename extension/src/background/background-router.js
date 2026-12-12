@@ -33,6 +33,9 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["tabs_create", (params, serverPort) => handleTabsCreate(params, serverPort)],
     ["tabs_close", (params, serverPort) => handleTabsClose(params, serverPort)],
     ["select_tab", (params, serverPort) => handleSelectTab(params, serverPort)],
+    // Firefox's trusted input, around the server's real input (background-native.js).
+    ["native_arm", (params) => handleNativeArm(params)],
+    ["native_settle", (params) => handleNativeSettle(params)],
     // The server's check that the extension still answers, after a call timed out.
     ["ping", () => "pong"],
     ["navigate", (params) => handleNavigate(params)],
@@ -70,6 +73,7 @@ const CONTENT_ACTIONS = new Set([
     "stop_trace",
     "get_console_messages",
     "get_network_requests",
+    "native_pointer_check",
 ]);
 
 // Answered by the content script, but under a different name or with arguments
@@ -144,6 +148,12 @@ async function routeAction(action, params, serverPort) {
     if (params.debugger === true && action === "read_console") return readCapturedConsole(params);
     // `trusted` sends real input events through the debugger instead of
     // synthetic ones from the content script (background-trusted.js).
+    // On Firefox there is no debugger: the answer is a plan the server carries
+    // out as real input (background-native.js).
+    if (params.trusted === true && !browser.debugger) {
+        const plan = NATIVE_PLANNERS.get(action);
+        if (typeof plan === "function") return plan(params);
+    }
     const trusted = params.trusted === true ? TRUSTED_HANDLERS.get(action) : undefined;
     if (typeof trusted === "function") {
         const startsLoad = LOAD_STARTING_ACTIONS.get(action);

@@ -1,0 +1,277 @@
+//! Firefox's trusted input: the extension answers a `trusted` call with a
+//! plan, and the server carries it out as real operating-system input through
+//! [`crate::native`], between the page's load watch (`native_arm`,
+//! `native_settle`) and its report of where the pointer landed
+//! (`native_pointer_check`).
+
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use super::{CallCtx, Sent, Tools, args::Args, params::Params};
+use crate::{
+    bridge::{Reply, ToolError},
+    native::{Plan, Point, PointerAction, Session, Target},
+    paths,
+};
+
+/// How far, in CSS pixels, the page may report the pointer from where it was
+/// aimed before the input is called off as misaligned.
+const ALIGN_TOLERANCE: f64 = 2.0;
+/// How long the page has to report the pointer's move.
+const ALIGN_WAIT: Duration = Duration::from_millis(600);
+
+/// The plan in a reply, which arrives as an object or as JSON text.
+fn plan_in(reply: &Reply) -> Option<Plan> {
+    let data = reply.data.as_ref()?;
+    let parsed;
+    let object = match data {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s).ok()?;
+            &parsed
+        }
+        other => other,
+    };
+    serde_json::from_value(object.get("nativeInput")?.clone()).ok()
+}
+
+fn unavailable(message: &str) -> ToolError {
+    ToolError::new("native_input_unavailable", message, "inspect_error")
+}
+
+impl Tools {
+    /// `sent` as is, or, when it holds a plan, the plan carried out and the
+    /// reply replaced by what happened.
+    pub(super) async fn carry_out_native(
+        &self,
+        ctx: &CallCtx,
+        method: &str,
+        sent: Sent,
+    ) -> Result<Sent, ToolError> {
+        let Some(plan) = plan_in(&sent.reply) else {
+            return Ok(sent);
+        };
+        let Some(tab) = sent.tab else {
+            return Err(unavailable(
+                "The extension planned trusted input without naming the tab.",
+            ));
+        };
+        let browser_pid = self
+            .bridge
+            .record(&format!("b{}", tab.browser))
+            .await
+            .and_then(|r| crate::native::parent_of(r.pid))
+            .ok_or_else(|| {
+                unavailable("Couldn't find the browser's process from its tabhand host.")
+            })?;
+        let lock = paths::native_input_lock().map_err(|e| unavailable(&format!("{e:#}")))?;
+        let mut args = Args::new();
+        args.insert("tabId".into(), json!(tab.to_string()));
+
+        let begin_at = match &plan {
+            Plan::Pointer { from, .. } => Some(from.screen()),
+            Plan::Keys { .. } => None,
+        };
+        let mut session = Session::begin(&lock, browser_pid, begin_at).await?;
+        // A hover or drag loads nothing; a click or key may.
+        let watches = !matches!(
+            plan,
+            Plan::Pointer {
+                action: PointerAction::Hover | PointerAction::Drag,
+                ..
+            }
+        );
+        let token = if watches {
+            let armed = self
+                .send(ctx, "native_arm", &args, Params::new(), None)
+                .await?;
+            data_object(&armed.reply)
+                .and_then(|o| o.get("token").and_then(Value::as_str).map(str::to_owned))
+        } else {
+            None
+        };
+
+        let outcome = self.run_plan(ctx, &args, &mut session, &plan).await;
+        drop(session);
+
+        let (result, failed) = match &outcome {
+            Ok(summary) => (json!(summary), false),
+            Err(_) => (Value::Null, true),
+        };
+        let mut reply = sent.reply;
+        if let Some(token) = token {
+            let mut params = Params::new();
+            params.insert("token".into(), json!(token));
+            params.insert("action".into(), json!(method));
+            params.insert("result".into(), result.clone());
+            params.insert("failed".into(), json!(failed));
+            // The input has happened; a lost settle only costs the note on
+            // where the page went.
+            match self.send(ctx, "native_settle", &args, params, None).await {
+                Ok(settled) if !failed => reply.data = settled.reply.data,
+                _ => reply.data = Some(result),
+            }
+        } else {
+            reply.data = Some(result);
+        }
+        outcome?;
+        Ok(Sent {
+            reply,
+            tab: sent.tab,
+        })
+    }
+
+    async fn run_plan(
+        &self,
+        ctx: &CallCtx,
+        args: &Args,
+        session: &mut Session,
+        plan: &Plan,
+    ) -> Result<String, ToolError> {
+        match plan {
+            Plan::Keys { steps } => {
+                session.keys(steps).await?;
+                Ok(format!(
+                    "Trusted keyboard input ({} step(s)) sent",
+                    steps.len()
+                ))
+            }
+            Plan::Pointer {
+                action,
+                from,
+                to,
+                clicks,
+            } => {
+                self.aim(ctx, args, session, from).await?;
+                let summary = match action {
+                    PointerAction::Hover => {
+                        return Ok(format!(
+                            "Trusted hover at ({}, {})",
+                            from.viewport_x.round(),
+                            from.viewport_y.round()
+                        ));
+                    }
+                    PointerAction::Click => {
+                        let result = session.click(*clicks).await;
+                        session.restore_pointer();
+                        result?;
+                        format!(
+                            "Trusted {} at ({}, {})",
+                            if *clicks == 2 {
+                                "double-click"
+                            } else {
+                                "click"
+                            },
+                            from.viewport_x.round(),
+                            from.viewport_y.round()
+                        )
+                    }
+                    PointerAction::Drag => {
+                        let to = to.ok_or_else(|| unavailable("The drag plan has no target."))?;
+                        let result = session.drag_to(from.screen(), to.screen()).await;
+                        session.restore_pointer();
+                        result?;
+                        format!(
+                            "Trusted drag from ({}, {}) to ({}, {})",
+                            from.viewport_x.round(),
+                            from.viewport_y.round(),
+                            to.viewport_x.round(),
+                            to.viewport_y.round()
+                        )
+                    }
+                };
+                Ok(summary)
+            }
+        }
+    }
+
+    /// Moves the pointer onto `target` and checks with the page that it landed
+    /// there. It goes one pixel beside the point first, so the page sees a
+    /// move even when the pointer was already on it.
+    async fn aim(
+        &self,
+        ctx: &CallCtx,
+        args: &Args,
+        session: &mut Session,
+        target: &Target,
+    ) -> Result<(), ToolError> {
+        let point = target.screen();
+        session
+            .move_to(Point {
+                x: point.x + 1,
+                y: point.y,
+            })
+            .await?;
+        session.move_to(point).await?;
+        let deadline = tokio::time::Instant::now() + ALIGN_WAIT;
+        let mut seen = None;
+        loop {
+            let reported = self
+                .send(ctx, "native_pointer_check", args, Params::new(), None)
+                .await
+                .ok()
+                .and_then(|s| data_object(&s.reply));
+            if let Some(object) = reported {
+                let x = object.get("x").and_then(Value::as_f64);
+                let y = object.get("y").and_then(Value::as_f64);
+                if let (Some(x), Some(y)) = (x, y) {
+                    if (x - target.viewport_x).abs() <= ALIGN_TOLERANCE
+                        && (y - target.viewport_y).abs() <= ALIGN_TOLERANCE
+                    {
+                        return Ok(());
+                    }
+                    seen = Some((x, y));
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        session.restore_pointer();
+        let landed = seen.map_or_else(
+            || "the page saw no pointer move".to_owned(),
+            |(x, y)| format!("the page saw it at ({}, {})", x.round(), y.round()),
+        );
+        Err(ToolError::new(
+            "native_input_misaligned",
+            format!(
+                "The pointer was aimed at ({}, {}) in the page but {landed}, so nothing was clicked. The window may have moved, or the display scale is not what Firefox reports. Omit trusted to use synthetic input.",
+                target.viewport_x.round(),
+                target.viewport_y.round()
+            ),
+            "ask_user",
+        ))
+    }
+}
+
+/// A reply's data as an object, parsed when it came as JSON text.
+fn data_object(reply: &Reply) -> Option<Map<String, Value>> {
+    match reply.data.as_ref()? {
+        Value::Object(o) => Some(o.clone()),
+        Value::String(s) => serde_json::from_str(s).ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_plan_in_text_or_an_object() {
+        let plan = json!({"nativeInput": {"kind": "keys", "steps": []}});
+        for data in [plan.clone(), Value::String(plan.to_string())] {
+            let reply = Reply {
+                data: Some(data),
+                ..Reply::default()
+            };
+            assert!(matches!(plan_in(&reply), Some(Plan::Keys { .. })));
+        }
+        let prose = Reply {
+            data: Some(json!("Clicked")),
+            ..Reply::default()
+        };
+        assert!(plan_in(&prose).is_none());
+    }
+}

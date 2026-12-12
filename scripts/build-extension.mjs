@@ -33,6 +33,7 @@ const BACKGROUND_FILES = [
   "background-page.js",
   "background-frames.js",
   "background-trusted.js",
+  "background-native.js",
   "background-capture.js",
   "background-router.js",
   "background-bridge.js",
