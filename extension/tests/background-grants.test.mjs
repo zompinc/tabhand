@@ -34,7 +34,7 @@ function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges =
         },
     });
     vm.runInContext(`${extensionSource("background-state.js")}
-        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, expectGrants, recordExpectedGrants, allSites: () => allSitesGranted, markAwaitingAccess, clearAwaitingGranted };`, context);
+        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, expectGrants, recordExpectedGrants, allSites: () => allSitesGranted, markAwaitingAccess, clearAwaitingGranted, forgetExpectedGrants };`, context);
     return context.api;
 }
 
@@ -102,4 +102,19 @@ test("a tab refused before its URL could be read stops waiting once its site is 
     // null, not "": an empty per-tab text would hide the browser-wide "off"
     // badge on this tab from then on.
     assert.equal(badges[5], null);
+});
+
+test("a site the user stopped allowing is not brought back by a grant still expected for it", async () => {
+    // Chrome keeps granting every site a content script runs on, so revoking
+    // cannot take the browser's grant away; only tabhand's record changes.
+    const browserGrants = ["https://a.example/*", "https://b.example/*"];
+    const chosen = ["https://a.example/*"];
+    const session = { "https://a.example/*": Date.now() + 60_000 };
+    const api = loadState({ browserGrants, chosen, session });
+    // The user stops allowing a.example, then allows b.example.
+    chosen.length = 0;
+    await api.forgetExpectedGrants(["https://a.example/*"]);
+    await api.recordExpectedGrants();
+    await api.loadGrantedOrigins();
+    assert.equal(api.originGranted("https://a.example"), false);
 });
