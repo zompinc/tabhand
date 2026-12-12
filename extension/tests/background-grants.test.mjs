@@ -6,12 +6,17 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-state.js with a browser that grants `browserGrants` and a stored
 // record of what the user chose through tabhand's pages.
-function loadState({ browserGrants, chosen, session = {} }) {
+function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges = {} }) {
     const context = vm.createContext({
         URL,
         setTimeout,
         clearTimeout,
         browser: {
+            tabs: { get: async (tabId) => ({ id: tabId, url: tabUrls[tabId] }) },
+            action: {
+                setBadgeText: async ({ tabId, text }) => { badges[tabId] = text; },
+                setTitle: async () => {},
+            },
             permissions: {
                 contains: async ({ origins }) => origins.every((o) => browserGrants.includes(o)),
                 getAll: async () => ({ origins: browserGrants }),
@@ -29,7 +34,7 @@ function loadState({ browserGrants, chosen, session = {} }) {
         },
     });
     vm.runInContext(`${extensionSource("background-state.js")}
-        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, expectGrants, recordExpectedGrants, allSites: () => allSitesGranted };`, context);
+        globalThis.api = { loadGrantedOrigins, originGranted, effectiveGrants, expectGrants, recordExpectedGrants, allSites: () => allSitesGranted, markAwaitingAccess, clearAwaitingGranted };`, context);
     return context.api;
 }
 
@@ -75,4 +80,24 @@ test("a grant the popup asked for is recorded after the popup closed", async () 
     await later.loadGrantedOrigins();
     assert.equal(later.originGranted("https://a.example"), true);
     assert.equal(later.originGranted("https://old.example"), false);
+});
+
+test("a tab refused before its URL could be read stops waiting once its site is granted", async () => {
+    // Without the site's permission Chrome hides the tab's URL, so the refusal
+    // could not say which origin the tab was waiting for.
+    const badges = {};
+    const tabUrls = {};
+    const browserGrants = [];
+    const chosen = [];
+    const api = loadState({ browserGrants, chosen, tabUrls, badges });
+    await api.loadGrantedOrigins();
+    api.markAwaitingAccess(5, null);
+    assert.equal(badges[5], "!");
+
+    browserGrants.push("https://a.example/*");
+    chosen.push("https://a.example/*");
+    tabUrls[5] = "https://a.example/page";
+    await api.loadGrantedOrigins();
+    await api.clearAwaitingGranted();
+    assert.equal(badges[5], "");
 });
