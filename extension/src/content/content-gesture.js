@@ -417,5 +417,22 @@
         return lastRealPointer;
     }
 
-    Object.assign(mcp, { dragElement, hoverElement, nativePointerCheck, nativePointerPoints, prepareNativeKey, pressKey, scrollPage });
+    // How many real keydowns this document has seen. Before typing, Firefox's
+    // trusted input taps Shift until this rises: right after a load Firefox
+    // drops the first real keys, and its address bar or a panel can hold the
+    // keyboard. On the window, so the page's own listeners can't hide them.
+    let realKeyCount = 0;
+    if (typeof window.addEventListener === "function") {
+        window.addEventListener("keydown", (event) => {
+            if (event.isTrusted) realKeyCount++;
+        }, true);
+    }
+    const FRAME_TAGS = new Set(["IFRAME", "FRAME", "OBJECT", "EMBED"]);
+    // A frame's keys don't pass through this document, so there it can't tell.
+    function nativeKeyCheck() {
+        const active = document.activeElement;
+        return { count: realKeyCount, inFrame: Boolean(active && FRAME_TAGS.has(active.tagName)) };
+    }
+
+    Object.assign(mcp, { dragElement, hoverElement, nativeKeyCheck, nativePointerCheck, nativePointerPoints, prepareNativeKey, pressKey, scrollPage });
 })();

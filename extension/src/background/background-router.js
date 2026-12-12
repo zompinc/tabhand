@@ -74,6 +74,7 @@ const CONTENT_ACTIONS = new Set([
     "get_console_messages",
     "get_network_requests",
     "native_pointer_check",
+    "native_key_check",
 ]);
 
 // Answered by the content script, but under a different name or with arguments

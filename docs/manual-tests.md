@@ -26,10 +26,10 @@ A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIG
 ## Trusted input and screenshots (Chromium)
 
 1. With "Trusted input, screenshots and network details" off in the options page, `click` with `trusted: true` and `screenshot` fail with `trusted_input_off`. (With "Allow every site" on, `screenshot` still works through `captureVisibleTab`.)
-1. Installing the extension warns that it can read and change data on all sites and access the page debugger. Turning the switch on asks nothing more, and the same calls work. Turning it off while a tab shows the debugging bar removes the bar at once.
+1. Installing the extension warns that it can read and change data on all sites and access the page debugger. Turning the switch on asks nothing more, and the same calls work. Turning it off while a tab shows the debugging bar detaches at once; Chrome hides the bar a few seconds later.
 1. `click` with `trusted: true` on a granted site: the browser shows its "started debugging this browser" bar, the page sees `isTrusted: true`, and the bar goes about 30 s after the last trusted call.
 1. While the bar shows, close it with its Cancel button. The next trusted call on that tab fails with `trusted_input_stopped`; after the tab loads another page, it works again.
-1. Open DevTools on the tab, then make a trusted call: it fails with `debugger_busy`.
+1. Open DevTools on the tab, then make a trusted call: Chrome 160 lets both attach, so it works. A browser that allows only one debugger fails it with `debugger_busy`.
 1. `screenshot` of a tab behind another in its window: the tab shows for a moment, the previous tab comes back, and the saved PNG shows the requested tab.
 1. `read_network` with `debugger: true` on a granted tab: the bar shows, the answer says recording started. Reload the page and read again: the page load is listed with its status and headers, and `cookie` or `authorization` read `[redacted]`. The bar stays about 5 minutes after the last such read, not 30 s.
 1. While recording, close the bar: the next `read_network` with `debugger: true` fails with `trusted_input_stopped`, and the earlier records are gone once it works again.

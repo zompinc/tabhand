@@ -63,7 +63,8 @@ function permissionRequiredError(origin) {
         "permission_required",
         `tabhand isn't allowed on ${site}. Ask the user to click the tabhand button in the browser's `
             + `toolbar while this tab is showing and choose "Allow on this site" (the button shows "!" `
-            + `on tabs waiting for access). Then retry.`,
+            + `on tabs waiting for access). The browser's own site access setting for extensions `
+            + `doesn't count; only this button does. Then retry.`,
         "ask_user",
         true,
     );
@@ -260,6 +261,17 @@ async function expectGrants(patterns) {
 
 // After the browser reports a grant: each grant still expected that the
 // browser now holds joins the user's choices.
+// A site the user stops allowing is no longer expected either. Chrome keeps
+// granting every site the content scripts match, so an expectation left over
+// from an earlier allow would otherwise restore the site at the next grant.
+async function forgetExpectedGrants(patterns) {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    /** @type {Record<string, number>} */
+    const expected = { .../** @type {object} */ (stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    for (const pattern of patterns) delete expected[pattern];
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+}
+
 async function recordExpectedGrants() {
     const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
     const expected = stored[EXPECTED_GRANTS_KEY] ?? {};
@@ -451,14 +463,26 @@ function markAwaitingAccess(tabId, origin) {
     setTabBadge(tabId, "!", origin ? `tabhand is waiting for access to ${new URL(origin).host}` : "tabhand is waiting for access");
 }
 
+// null rather than "": the tab then shows the browser-wide badge again, such
+// as "off" while disconnected, instead of an empty one of its own.
 function clearAwaitingAccess(tabId) {
-    if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, "", "tabhand");
+    if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, null, null);
 }
 
-// After a grant, every tab whose site it covers stops waiting.
-function clearAwaitingGranted() {
-    for (const [tabId, waiting] of tabsAwaitingAccess) {
-        if (originGranted(waiting)) clearAwaitingAccess(tabId);
+// After a grant, every tab whose site it covers stops waiting. A tab refused
+// while the browser hid its URL has no origin on record, so its URL is read
+// again now that the grant may have made it visible.
+async function clearAwaitingGranted() {
+    for (const [tabId, waiting] of [...tabsAwaitingAccess]) {
+        let origin = waiting;
+        if (origin === null) {
+            try {
+                origin = originOfUrl((await browser.tabs.get(tabId)).url);
+            } catch {
+                continue;
+            }
+        }
+        if (originGranted(origin)) clearAwaitingAccess(tabId);
     }
 }
 

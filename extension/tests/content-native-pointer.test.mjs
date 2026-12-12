@@ -315,6 +315,9 @@ test("native_pointer_points refuses when the page does not hold focus", async ()
     assert.equal(response.retryable, true);
     assert.equal(response.recoveryAction, "retry");
     assert.match(response.error, /native mouse events/);
+    // Firefox and Safari both get here, so it names neither.
+    assert.match(response.error, /the browser's address bar/);
+    assert.doesNotMatch(response.error, /Safari|Firefox/);
 });
 
 // Safari's address bar holding the keyboard leaves the page without focus while

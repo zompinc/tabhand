@@ -58,7 +58,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 browser.permissions.onAdded.addListener(async () => {
     await recordExpectedGrants();
     await loadGrantedOrigins();
-    clearAwaitingGranted();
+    await clearAwaitingGranted();
 });
 // A grant the user takes back in the browser's own settings is forgotten here
 // too, so turning it on again there doesn't quietly restore it.
@@ -76,8 +76,12 @@ browser.storage.onChanged.addListener(async (changes, area) => {
     if (area !== "local") return;
     loadSettings();
     if (changes[USER_GRANTS_KEY]) {
+        const before = /** @type {string[]} */ (changes[USER_GRANTS_KEY].oldValue ?? []);
+        const after = /** @type {string[]} */ (changes[USER_GRANTS_KEY].newValue ?? []);
+        const dropped = before.filter((pattern) => !after.includes(pattern));
+        if (dropped.length > 0) await forgetExpectedGrants(dropped);
         await loadGrantedOrigins();
-        clearAwaitingGranted();
+        await clearAwaitingGranted();
     }
 });
 

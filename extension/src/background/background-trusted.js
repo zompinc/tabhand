@@ -41,8 +41,9 @@ function trustedUnavailableError() {
 function debuggingRefusedError() {
     return toolError(
         "trusted_input_stopped",
-        "The user closed the browser's debugging bar on this tab, which stops trusted input and "
-            + "screenshots here until the tab loads another page. Use synthetic input, or ask the user.",
+        "The user closed the browser's debugging bar on this tab, which stops trusted input, "
+            + "screenshots and debugger reads here until the tab loads another page. Use synthetic input "
+            + "or the page capture (omit debugger), or ask the user.",
         "ask_user",
     );
 }

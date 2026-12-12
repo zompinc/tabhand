@@ -17,12 +17,17 @@ pub fn new_endpoint_name(socket_dir: &std::path::Path) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let leaf = format!("tabhand-{}-{nanos:x}", std::process::id());
+    let pid = std::process::id();
     if cfg!(windows) {
-        leaf
+        format!("tabhand-{pid}-{nanos:x}")
     } else {
+        // Short, because a socket path must fit `sun_path` (104 bytes on
+        // macOS) and the directory is already private to tabhand, so needs
+        // no prefix. The pid alone is unique among running hosts; the low
+        // bits of the time only separate a host from a dead one's leftover.
+        let low = nanos & 0xffff_ffff;
         socket_dir
-            .join(format!("{leaf}.sock"))
+            .join(format!("{pid}-{low:x}.sock"))
             .to_string_lossy()
             .into_owned()
     }
@@ -118,5 +123,18 @@ mod tests {
                 assert!(listen(&name).is_err());
             }
         });
+    }
+
+    // A Unix socket path must fit `sun_path`: 104 bytes on macOS, 108 on
+    // Linux. The hosts directory on macOS is
+    // ~/Library/Application Support/tabhand/run/hosts, 51 bytes for a short
+    // user name.
+    #[test]
+    fn a_socket_name_fits_a_long_home_on_macos() {
+        let dir = std::path::Path::new(
+            "/Users/a-rather-long-user-name/Library/Application Support/tabhand/run/hosts",
+        );
+        let name = new_endpoint_name(dir);
+        assert!(name.len() < 104, "{} bytes: {name}", name.len());
     }
 }

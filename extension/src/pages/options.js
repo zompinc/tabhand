@@ -76,4 +76,10 @@ document.getElementById("removeAll").onclick = async () => {
   render();
 };
 
+// A site allowed from the popup, or a switch changed in another window, shows
+// here without reloading the page.
+api.storage.onChanged.addListener((_changes, area) => {
+  if (area === "local") render();
+});
+
 render();

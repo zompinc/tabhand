@@ -39,6 +39,10 @@ pub fn end_keys() {}
 pub fn grabbed(_pointer: bool) -> Option<&'static str> {
     None
 }
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the Windows and X11 backends, where it can be None"
+)]
 pub fn unavailable() -> Option<String> {
     Some("it is only available on Windows and Linux (X11) so far.".to_owned())
 }
