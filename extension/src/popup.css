@@ -1,0 +1,27 @@
+body {
+  font:
+    13px system-ui,
+    sans-serif;
+  margin: 12px;
+  min-width: 260px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+h2 {
+  font-size: 13px;
+  margin: 12px 0 4px;
+}
+ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.meta,
+.folder {
+  color: #666;
+  font-size: 11px;
+}
+.error {
+  color: #b00020;
+}
