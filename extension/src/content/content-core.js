@@ -59,8 +59,8 @@
         throw toolError(
             "native_input_focus_failed",
             `The page does not have focus, so ${what} would go to whatever does: `
-            + "Safari's address bar or find bar, or another window. Click the page "
-            + "or bring Safari to the front, then retry.",
+            + "the browser's address bar or find bar, or another window. Click the page "
+            + "or bring the browser to the front, then retry.",
             true,
             "retry"
         );
