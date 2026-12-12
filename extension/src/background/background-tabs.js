@@ -173,7 +173,7 @@ async function handleTabsQuery(serverPort) {
         tabs = await withDeadline(browser.tabs.query({}), TAB_LISTING_TIMEOUT_MS);
     } catch (err) {
         if (!(err instanceof DeadlineExceeded)) throw err;
-        throw permissionRequiredError(null, true);
+        throw permissionRequiredError(null);
     }
     return uniqueTabs(tabs).map((t) => {
         const access = tabAccessFields(t.url);
@@ -303,7 +303,7 @@ async function listTabsForNewWindow() {
         return await withDeadline(browser.tabs.query({}), TAB_LISTING_TIMEOUT_MS);
     } catch (err) {
         if (!(err instanceof DeadlineExceeded)) throw err;
-        throw permissionRequiredError(null, true);
+        throw permissionRequiredError(null);
     }
 }
 
@@ -317,7 +317,7 @@ async function windowForNewTab(params, serverPort) {
             return (await withDeadline(browser.tabs.get(params.tabId), PERMISSION_DEADLINE_MS)).windowId;
         } catch (err) {
             // Parked behind Safari's dialog, as `getActiveTabId` treats it.
-            if (err instanceof DeadlineExceeded) throw permissionRequiredError(null, true);
+            if (err instanceof DeadlineExceeded) throw permissionRequiredError(null);
             // The front window instead would put the tab exactly where the
             // caller said not to, so a tab that's gone is theirs to hear about.
             if (await tabIsGone(params.tabId)) throw tabClosedError(params.tabId, false);

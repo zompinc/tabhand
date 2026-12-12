@@ -16,7 +16,7 @@
       "label": "test",
       "detail": "Rust tests, then the extension's",
       "dependsOrder": "sequence",
-      "dependsOn": ["cargo: test", "extension: test"],
+      "dependsOn": ["cargo: test", "extension: typecheck", "extension: test"],
       "group": {
         "kind": "test",
         "isDefault": true
@@ -29,6 +29,14 @@
       "command": "cargo",
       "args": ["build"],
       "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "extension: typecheck",
+      "detail": "tsc over the extension's JavaScript, one project per global scope",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "typecheck"],
+      "problemMatcher": ["$tsc"]
     },
     {
       "label": "extension: build",

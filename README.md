@@ -18,9 +18,18 @@ cargo build
 node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox}
 ```
 
+Checks to run before pushing (the pre-commit hook runs only the formatters and, when extension files change, the type check):
+
+```sh
+cargo clippy --all-targets -- -D warnings
+cargo test
+pnpm test                          # the extension's tests, under Node
+pnpm run typecheck                 # tsc over the extension's JavaScript
+```
+
 ## Run
 
-1. Register the native host with every installed browser. This copies the binary to the per-user data directory (`%LOCALAPPDATA%	abhand` on Windows) and registers that copy:
+1. Register the native host with every installed browser. This copies the binary to the per-user data directory (`%LOCALAPPDATA%\tabhand` on Windows) and registers that copy:
 
    ```sh
    cargo run -- install
@@ -37,7 +46,7 @@ node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox}
 1. Add the installed binary to your MCP client, for example Claude Code:
 
    ```sh
-   claude mcp add --scope user tabhand -- "%LOCALAPPDATA%	abhandin	abhand.exe"
+   claude mcp add --scope user tabhand -- "%LOCALAPPDATA%\tabhand\bin\tabhand.exe"
    ```
 
 `cargo run -- uninstall` removes the registrations and the installed copy.
