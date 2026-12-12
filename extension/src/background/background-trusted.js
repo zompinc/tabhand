@@ -29,10 +29,11 @@ function trustedUnavailableError() {
     return toolError(
         "trusted_input_off",
         debuggerOffered()
-            ? "Trusted input and screenshots are off. The user turns them on in tabhand's options "
-                + "(\"Trusted input and screenshots\"). Use synthetic input (omit trusted) meanwhile."
-            : "This browser has no debugger API, so trusted input and screenshots through it aren't "
-                + "available. Use synthetic input (omit trusted).",
+            ? "The debugger is off, which trusted input, screenshots and debugger reads need. The user "
+                + "turns it on in tabhand's options (\"Trusted input, screenshots and network details\"). "
+                + "Meanwhile use synthetic input (omit trusted) or the page capture (omit debugger)."
+            : "This browser has no debugger API, so trusted input, screenshots and debugger reads "
+                + "aren't available. Use synthetic input (omit trusted) or the page capture (omit debugger).",
         "ask_user",
     );
 }
@@ -57,11 +58,14 @@ async function debuggerPermitted() {
 
 function scheduleDetach(tabId) {
     clearTimeout(debuggedTabs.get(tabId));
-    debuggedTabs.set(tabId, setTimeout(() => detachDebugger(tabId), DETACH_AFTER_MS));
+    // A tab being recorded (background-capture.js) is held for longer.
+    const idle = captures.has(tabId) ? CAPTURE_HOLD_MS : DETACH_AFTER_MS;
+    debuggedTabs.set(tabId, setTimeout(() => detachDebugger(tabId), idle));
 }
 
 async function detachDebugger(tabId) {
     clearTimeout(debuggedTabs.get(tabId));
+    stopCapture(tabId);
     if (!debuggedTabs.delete(tabId)) return;
     try {
         await browser.debugger.detach({ tabId });
@@ -102,6 +106,7 @@ if (browser.debugger) {
         if (source.tabId === undefined) return;
         clearTimeout(debuggedTabs.get(source.tabId));
         debuggedTabs.delete(source.tabId);
+        stopCapture(source.tabId);
         if (reason === "canceled_by_user") debuggingRefusedTabs.add(source.tabId);
     });
 }
@@ -120,6 +125,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 browser.tabs.onRemoved.addListener((tabId) => {
     clearTimeout(debuggedTabs.get(tabId));
     debuggedTabs.delete(tabId);
+    stopCapture(tabId);
     debuggingRefusedTabs.delete(tabId);
 });
 
