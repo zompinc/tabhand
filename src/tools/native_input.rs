@@ -21,6 +21,24 @@ const ALIGN_TOLERANCE: f64 = 2.0;
 /// How long the page has to report the pointer's move.
 const ALIGN_WAIT: Duration = Duration::from_millis(600);
 
+/// What the page reports of the real keyboard: how many trusted keydowns its
+/// top document has seen, and whether the keyboard is in a frame, whose keys
+/// the top document doesn't see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeysSeen {
+    count: u64,
+    in_frame: bool,
+}
+
+/// Makes sure the page gets the keys before any are typed. Currently it
+/// checks nothing.
+async fn confirm_keyboard(
+    _tap: impl AsyncFnMut() -> Result<(), ToolError>,
+    _seen: impl AsyncFnMut() -> Option<KeysSeen>,
+) -> Result<(), ToolError> {
+    Ok(())
+}
+
 /// The plan in a reply, which arrives as an object or as JSON text.
 fn plan_in(reply: &Reply) -> Option<Plan> {
     let data = reply.data.as_ref()?;
@@ -256,7 +274,53 @@ fn data_object(reply: &Reply) -> Option<Map<String, Value>> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    /// Runs `confirm_keyboard` against a page that sees the `n`th tap, counting
+    /// from 1 (never, for 0), and answers how many taps were sent.
+    async fn confirm_against(seen_on_tap: u64, in_frame: bool) -> (Result<(), ToolError>, u64) {
+        let taps = Cell::new(0);
+        let result = confirm_keyboard(
+            async || {
+                taps.set(taps.get() + 1);
+                Ok(())
+            },
+            async || {
+                let count = if seen_on_tap > 0 && taps.get() >= seen_on_tap {
+                    5
+                } else {
+                    4
+                };
+                Some(KeysSeen { count, in_frame })
+            },
+        )
+        .await;
+        (result, taps.get())
+    }
+
+    #[tokio::test]
+    async fn keys_wait_until_the_page_sees_a_tap() {
+        // Right after a load, Firefox drops the first real keys it gets.
+        let (result, taps) = confirm_against(3, false).await;
+        assert!(result.is_ok());
+        assert_eq!(taps, 3);
+    }
+
+    #[tokio::test]
+    async fn keys_are_not_typed_when_the_page_never_sees_them() {
+        let (result, taps) = confirm_against(0, false).await;
+        assert_eq!(result.unwrap_err().code, "native_input_keys_elsewhere");
+        assert!(taps > 1);
+    }
+
+    #[tokio::test]
+    async fn keys_into_a_frame_go_unconfirmed() {
+        let (result, taps) = confirm_against(0, true).await;
+        assert!(result.is_ok());
+        assert_eq!(taps, 0);
+    }
 
     #[test]
     fn finds_a_plan_in_text_or_an_object() {
