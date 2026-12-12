@@ -99,5 +99,7 @@ test("a tab refused before its URL could be read stops waiting once its site is 
     tabUrls[5] = "https://a.example/page";
     await api.loadGrantedOrigins();
     await api.clearAwaitingGranted();
-    assert.equal(badges[5], "");
+    // null, not "": an empty per-tab text would hide the browser-wide "off"
+    // badge on this tab from then on.
+    assert.equal(badges[5], null);
 });
