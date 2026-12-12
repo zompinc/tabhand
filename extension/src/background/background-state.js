@@ -19,11 +19,13 @@
 const pinnedTabs = new Map();
 
 /**
- * The tabs an agent opened, which are the only ones `close_tab` closes. Every
- * other tab may be the user's, holding something they haven't saved.
- * @type {Set<number>}
+ * The tabs an agent opened, each with the key of the server that opened it.
+ * They are the only ones `close_tab` closes, and each only by its own agent
+ * while that agent is connected. Every other tab may be the user's, holding
+ * something they haven't saved.
+ * @type {Map<number, string|null>}
  */
-const agentTabs = new Set();
+const agentTabs = new Map();
 
 // The pin belongs to one run of one server, and the key already says which.
 async function serverRunFingerprint(serverKey) {

@@ -42,7 +42,11 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 browser.tabs.onCreated.addListener((tab) => {
     sessionRestored.then(() => {
-        if (tab && claimAgentWindowTab(tab.windowId)) recordAgentTab(tab.id);
+        const owner = tab ? claimAgentWindowTab(tab.windowId) : undefined;
+        if (owner !== undefined) {
+            recordAgentTab(tab.id, owner);
+            groupAgentTab(tab.id, owner);
+        }
     });
 });
 

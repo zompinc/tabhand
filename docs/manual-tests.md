@@ -21,7 +21,7 @@ What only a person at the machine can check. Run after changes to the area named
 
 ## Automated end to end
 
-A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. Never install such a build for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
+A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
 
 ## Trusted input and screenshots (Chromium)
 

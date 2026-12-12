@@ -12,6 +12,7 @@
     "activeTab",
     "scripting",
     "webNavigation",
+    "tabGroups",
     "debugger"
   ],
   "optional_host_permissions": ["<all_urls>"],
