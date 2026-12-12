@@ -1,1 +1,4 @@
 pnpm-lock.yaml
+/extension/src/background/
+/extension/src/content/
+/extension/tests/

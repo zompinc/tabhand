@@ -25,3 +25,10 @@ ul {
 .error {
   color: #b00020;
 }
+section {
+  margin-top: 8px;
+}
+button {
+  font: inherit;
+  margin: 4px 4px 0 0;
+}

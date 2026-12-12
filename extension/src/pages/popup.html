@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>tabhand</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>tabhand</h1>
+    <p id="status">Checking...</p>
+
+    <section id="site">
+      <h2>This site</h2>
+      <p id="site-state"></p>
+      <button id="grant" hidden>Allow on this site</button>
+      <button id="revoke" hidden>Stop allowing this site</button>
+    </section>
+
+    <h2>Connected agents</h2>
+    <ul id="servers"></ul>
+    <p>
+      <button id="disconnect" hidden>Disconnect all agents</button>
+      <button id="reconnect" hidden>Reconnect</button>
+    </p>
+
+    <p class="meta">
+      <a href="#" id="options">Options</a> <span id="meta"></span>
+    </p>
+    <script src="browser-shim.js"></script>
+    <script src="grants.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>tabhand options</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>tabhand options</h1>
+    <p>
+      <label>Profile name <input id="profileName" maxlength="40" /></label>
+    </p>
+    <p class="meta">
+      Shown to agents in tabhand's status, to tell browser profiles apart.
+    </p>
+
+    <h2>Riskier abilities</h2>
+    <p class="meta">
+      Both are off by default. Text on a web page can try to steer an agent, and
+      these widen what such text could get it to do.
+    </p>
+    <p>
+      <label
+        ><input type="checkbox" id="allowNavigateAnywhere" /> Let agents open
+        any website, not only the ones you allow</label
+      >
+    </p>
+    <p class="meta">
+      Off: an agent can't carry what it read on one site to another site in a
+      URL.
+    </p>
+    <p>
+      <label
+        ><input type="checkbox" id="allowJavascript" /> Let agents run their own
+        JavaScript on allowed sites (javascript_tool)</label
+      >
+    </p>
+    <p class="meta">
+      Script in a signed-in page can read anything there and send it anywhere.
+    </p>
+
+    <h2>Allowed sites</h2>
+    <ul id="sites"></ul>
+    <p>
+      <button id="allowAll">Allow every site</button>
+      <button id="removeAll">Remove every site</button>
+    </p>
+    <script src="browser-shim.js"></script>
+    <script src="grants.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

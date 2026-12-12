@@ -1,0 +1,459 @@
+"use strict";
+
+// Server, tab and website-access state, and the errors that describe it.
+//
+// Adapted from MCPSafari's background-state.js. Safari answers
+// `permissions.contains` from the manifest and gives every tab's URL to the
+// extension, so MCPSafari learns grants by probing pages. Chromium and Firefox
+// answer for what the user granted, so here the browser's own permission list
+// is the record, and no page is ever probed.
+
+// --- Servers -----------------------------------------------------------
+//
+// A server is named by `serverKey`: the host's session and the id the host gave
+// the server, as `<session>:<id>`. A host numbers its servers from 1 each time
+// it starts, so the session keeps a pin made for one run from passing to the
+// next server that gets the same number.
+
+/** @type {Map<string, {tabId: number, run: string|null}>} The tab each server pinned with select_tab. */
+const pinnedTabs = new Map();
+
+/**
+ * The tabs an agent opened, which are the only ones `close_tab` closes. Every
+ * other tab may be the user's, holding something they haven't saved.
+ * @type {Set<number>}
+ */
+const agentTabs = new Set();
+
+// The pin belongs to one run of one server, and the key already says which.
+async function serverRunFingerprint(serverKey) {
+    return serverKey;
+}
+
+async function currentPin(serverKey) {
+    return pinnedTabs.get(serverKey);
+}
+
+// --- Errors ------------------------------------------------------------
+
+function toolError(code, message, recoveryAction, retryable = false) {
+    const error = new Error(message);
+    error.code = code;
+    error.retryable = retryable;
+    error.recoveryAction = recoveryAction;
+    return error;
+}
+
+function toolErrorFromResponse(response) {
+    return toolError(
+        typeof response.errorCode === "string" ? response.errorCode : "extension_error",
+        response.error,
+        typeof response.recoveryAction === "string" ? response.recoveryAction : "inspect_error",
+        response.retryable === true,
+    );
+}
+
+// The agent cannot grant a site; only the user can, with a click in the
+// extension's popup. Retryable, because once they have, the same call works.
+function permissionRequiredError(origin) {
+    const site = origin ? `this tab's site (${origin})` : "this tab's site";
+    return toolError(
+        "permission_required",
+        `tabhand isn't allowed on ${site}. Ask the user to click the tabhand button in the browser's `
+            + `toolbar while this tab is showing and choose "Allow on this site" (the button shows "!" `
+            + `on tabs waiting for access). Then retry.`,
+        "ask_user",
+        true,
+    );
+}
+
+// Pages no agent may act on, granted or not: the browser's own pages, other
+// extensions' pages and the extension stores. See docs/design.md.
+function restrictedPageError(url) {
+    let where = "this page";
+    try {
+        where = `${new URL(url).protocol.replace(/:$/, "")} pages`;
+    } catch (_) { /* keep the generic name */ }
+    return toolError(
+        "restricted_page",
+        `tabhand never acts on ${where}: browser settings, extension pages and the extension stores `
+            + "are off limits. Navigate the tab to a website first.",
+        "inspect_error",
+    );
+}
+
+function navigationNotAllowedError(origin) {
+    return toolError(
+        "navigation_not_allowed",
+        `Navigating to ${origin ?? "that address"} was refused: tabhand only opens sites the user has `
+            + "allowed, so text read on one site cannot be carried to another in a URL. Ask the user to "
+            + "allow the site from the tabhand button, or to turn on navigation to any site in tabhand's options.",
+        "ask_user",
+    );
+}
+
+function javascriptDisabledError() {
+    return toolError(
+        "javascript_disabled",
+        "javascript_tool is off. Running script in a signed-in page can read anything there and send it "
+            + "anywhere, so the user has to turn it on in tabhand's options. Use the other tools instead, "
+            + "or ask the user.",
+        "ask_user",
+    );
+}
+
+function tabClosedError(tabId, pinned = true) {
+    return toolError(
+        "tab_closed",
+        pinned
+            ? `The tab pinned with select_tab (id ${tabId}) no longer exists, so this call was not run. `
+                + "Call tabs_context to list the open tabs, then select_tab again."
+            : `Tab ${tabId} no longer exists, so this call was not run. Call tabs_context to list the open tabs.`,
+        "call_tabs_context",
+    );
+}
+
+// A page whose content script belongs to an earlier load of the extension. In
+// Chromium the old script's connection to the extension is gone after an update
+// or reload, and only loading the page again gives it a working one.
+function pageNeedsReloadError() {
+    return toolError(
+        "page_needs_reload",
+        "This tab was open when tabhand was last updated or reloaded, and the page has to load again "
+            + "before tabhand can reach it. Nothing was done. If this session opened the tab, reload it with "
+            + "navigate and action reload, then retry. Otherwise ask the user to reload it: it may hold "
+            + "something they typed and haven't saved.",
+        "reload_page",
+        true,
+    );
+}
+
+const REPLY_LOST_CODE = "reply_lost";
+
+function replyLostError(action) {
+    return toolError(
+        REPLY_LOST_CODE,
+        `The page went away before it answered ${action}, so the result is not known. The call may `
+            + "already have run, so it was not sent again. Read the page (snapshot or read_page) to see "
+            + "where things stand before repeating it.",
+        "inspect_error",
+    );
+}
+
+function pageNotRespondingError(origin) {
+    return toolError(
+        "page_not_responding",
+        `${origin ? `This tab (${origin})` : "This tab"} didn't answer in time. The page may be busy, or `
+            + "the browser may have paused it because it isn't showing. Retry, or call select_tab on it first.",
+        "retry",
+        true,
+    );
+}
+
+// A wait that ran out on a hidden page already says so; the browser has
+// nothing to add that MCPSafari's Safari-specific advice would.
+async function hiddenWaitError(_params, err) {
+    return err;
+}
+
+function failureResponse(id, error, resolvedTabId = null) {
+    return {
+        id,
+        success: false,
+        data: error && error.details ? JSON.stringify(error.details) : null,
+        error: String(error.message || error),
+        errorCode: typeof error.code === "string" ? error.code : "extension_error",
+        retryable: error.retryable === true,
+        recoveryAction: typeof error.recoveryAction === "string" ? error.recoveryAction : "inspect_error",
+        resolvedTabId,
+    };
+}
+
+// --- Origins and website access ----------------------------------------
+
+// The part of a URL with no secrets in it, and what the user grants by.
+function originOfUrl(url) {
+    try {
+        if (!url) return null;
+        const origin = new URL(url).origin;
+        return origin && origin !== "null" ? origin : null;
+    } catch {
+        return null;
+    }
+}
+
+async function originOfTab(tabId) {
+    try {
+        const tab = await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS);
+        return tab ? originOfUrl(tab.url) : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * What the user has granted, read at startup and whenever a grant changes, so a
+ * listing of many tabs needs no call per tab. A site counts only when the user
+ * allowed it through tabhand's own popup or options page (USER_GRANTS_KEY) and
+ * the browser grants it too. The browser's grant alone is not enough: Firefox
+ * turns on an extension's optional host permissions without asking (it did so
+ * for a temporary add-on in Firefox 161, "Access your data for all websites"),
+ * and either browser lets the user flip them in its own settings, which no
+ * one reading tabhand's popup would take for a grant to agents. Match patterns name a scheme and host and ignore the
+ * port, as the browser does: `https://example.com/*`, or `https://*.example.com/*`
+ * for a domain and its subdomains. `allSitesGranted` is set when the user
+ * granted every site at once.
+ *
+ * @type {Array<{scheme: string, host: string, subdomains: boolean}>}
+ */
+const grantedPatterns = [];
+let allSitesGranted = false;
+
+function parsePattern(pattern) {
+    const match = /^(https?|\*):\/\/(\*\.)?([^/*]+)\/.*$/.exec(pattern);
+    if (!match) return null;
+    return { scheme: match[1], host: match[3].toLowerCase(), subdomains: Boolean(match[2]) };
+}
+
+// The pattern a grant from the popup asks for: this site's scheme and host.
+function patternForOrigin(origin) {
+    const url = new URL(origin);
+    return `${url.protocol}//${url.hostname}/*`;
+}
+
+// The storage key of the patterns the user allowed through tabhand's pages
+// (pages/grants.js writes it).
+const USER_GRANTS_KEY = "userGrants";
+// Patterns a test build treats as allowed through tabhand; filled in by
+// scripts/build-extension.mjs only when TABHAND_TEST_ORIGINS is set.
+const TEST_GRANTS = [];
+
+async function chosenGrants() {
+    const stored = await browser.storage.local.get(USER_GRANTS_KEY);
+    return Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
+}
+
+async function setChosenGrants(patterns) {
+    await browser.storage.local.set({ [USER_GRANTS_KEY]: [...new Set(patterns)] });
+}
+
+// A grant the popup or options page is asking the browser for. Chrome closes
+// the popup when its permission prompt opens, so the page may not live to
+// record the answer; the background records it instead when the browser
+// reports the grant. Kept in session storage, since the service worker can be
+// stopped while the prompt is open, and only for EXPECTED_GRANT_MS.
+const EXPECTED_GRANTS_KEY = "expectedGrants";
+const EXPECTED_GRANT_MS = 5 * 60_000;
+
+async function expectGrants(patterns) {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    const expected = { ...(stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    const until = Date.now() + EXPECTED_GRANT_MS;
+    for (const pattern of patterns) {
+        if (typeof pattern === "string") expected[pattern] = until;
+    }
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+}
+
+// After the browser reports a grant: each grant still expected that the
+// browser now holds joins the user's choices.
+async function recordExpectedGrants() {
+    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+    const expected = stored[EXPECTED_GRANTS_KEY] ?? {};
+    const now = Date.now();
+    const granted = [];
+    const waiting = {};
+    for (const [pattern, until] of Object.entries(expected)) {
+        if (until <= now) continue;
+        if (await browser.permissions.contains({ origins: [pattern] })) granted.push(pattern);
+        else waiting[pattern] = until;
+    }
+    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: waiting });
+    if (granted.length > 0) await setChosenGrants([...(await chosenGrants()), ...granted]);
+}
+
+/** The patterns in force: chosen through tabhand and granted by the browser. */
+async function effectiveGrants() {
+    const chosen = await chosenGrants();
+    // `contains` answers for what was granted. `getAll` is not used: it also
+    // lists the content scripts' `<all_urls>` match, which grants nothing while
+    // the user hasn't (measured in Edge 158).
+    const confirmed = [];
+    for (const pattern of new Set([...chosen, ...TEST_GRANTS])) {
+        if (typeof pattern !== "string") continue;
+        if (await browser.permissions.contains({ origins: [pattern] })) confirmed.push(pattern);
+    }
+    return confirmed;
+}
+
+async function loadGrantedOrigins() {
+    const confirmed = await effectiveGrants();
+    grantedPatterns.length = 0;
+    allSitesGranted = false;
+    for (const pattern of confirmed) {
+        if (pattern === "<all_urls>" || pattern === "*://*/*") {
+            allSitesGranted = true;
+            continue;
+        }
+        const parsed = parsePattern(pattern);
+        if (parsed) grantedPatterns.push(parsed);
+    }
+}
+
+// Schemes no tool may touch, whatever was granted.
+const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
+const STORE_HOSTS = new Set([
+    "chrome.google.com",
+    "chromewebstore.google.com",
+    "microsoftedge.microsoft.com",
+    "addons.mozilla.org",
+    "accounts-static.cdn.mozilla.net",
+]);
+
+function isRestrictedUrl(url) {
+    if (typeof url !== "string" || url === "") return false;
+    if (RESTRICTED_URL.test(url)) return !/^about:blank$/i.test(url);
+    try {
+        return STORE_HOSTS.has(new URL(url).hostname);
+    } catch {
+        return false;
+    }
+}
+
+function originGranted(origin) {
+    if (!origin || !/^https?:/i.test(origin)) return false;
+    if (allSitesGranted) return true;
+    const url = new URL(origin);
+    const scheme = url.protocol.replace(/:$/, "");
+    const host = url.hostname.toLowerCase();
+    return grantedPatterns.some((p) =>
+        (p.scheme === "*" || p.scheme === scheme)
+        && (host === p.host || (p.subdomains && host.endsWith(`.${p.host}`))));
+}
+
+// Whether the tab may be acted on. Without the "tabs" permission the browser
+// hands over a tab's URL only when its site is granted (or for the tab the user
+// just invoked the extension on), so a tab with no URL is not granted; one with
+// a URL is checked against the granted origins, which `activeTab` does not add to.
+async function ensureTabAccess(tabId) {
+    let tab;
+    try {
+        tab = await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS);
+    } catch (err) {
+        if (err instanceof DeadlineExceeded) throw pageNotRespondingError(null);
+        if (await tabIsGone(tabId)) throw tabClosedError(tabId, false);
+        throw err;
+    }
+    if (isRestrictedUrl(tab.url)) throw restrictedPageError(tab.url);
+    const origin = originOfUrl(tab.url);
+    if (!originGranted(origin)) {
+        markAwaitingAccess(tabId, origin);
+        throw permissionRequiredError(origin);
+    }
+    clearAwaitingAccess(tabId);
+}
+
+async function withPermissionDeadline(promise, tabId, ms = PERMISSION_DEADLINE_MS) {
+    try {
+        return await withDeadline(promise, ms);
+    } catch (err) {
+        if (!(err instanceof DeadlineExceeded)) throw err;
+        throw pageNotRespondingError(await originOfTab(tabId));
+    }
+}
+
+async function tabIsGone(tabId) {
+    try {
+        const tabs = await withDeadline(browser.tabs.query({}), TAB_LISTING_TIMEOUT_MS);
+        return !tabs.some((tab) => tab.id === tabId);
+    } catch {
+        return false;
+    }
+}
+
+// --- Settings ------------------------------------------------------------
+//
+// The user's switches from the options page, all off by default (see the
+// threat model in docs/design.md).
+
+const settings = {
+    allowNavigateAnywhere: false,
+    allowJavascript: false,
+};
+
+async function loadSettings() {
+    const stored = await browser.storage.local.get(Object.keys(settings));
+    for (const key of Object.keys(settings)) settings[key] = stored[key] === true;
+}
+
+// `navigate` and `tabs_create` may open only granted sites unless the user has
+// allowed navigation anywhere. `about:blank` opens nothing and is always fine.
+function ensureNavigationAllowed(url) {
+    if (typeof url !== "string" || url === "" || /^about:blank$/i.test(url)) return;
+    if (isRestrictedUrl(url)) throw restrictedPageError(url);
+    if (!/^https?:/i.test(url)) {
+        throw toolError("invalid_input", "Only http and https URLs can be opened.", "fix_input");
+    }
+    if (settings.allowNavigateAnywhere) return;
+    const origin = originOfUrl(url);
+    if (!originGranted(origin)) throw navigationNotAllowedError(origin);
+}
+
+// --- Page visibility -----------------------------------------------------
+
+/** @type {Map<number, { visibility: string, report: number }>} */
+const pageVisibilityReports = new Map();
+let pageVisibilityReportCount = 0;
+
+function notePageVisibility(tabId, response) {
+    if (response && typeof response.pageVisibility === "string") {
+        pageVisibilityReportCount += 1;
+        pageVisibilityReports.set(tabId, { visibility: response.pageVisibility, report: pageVisibilityReportCount });
+    }
+}
+
+function pageVisibilityFields(tabId, since) {
+    const latest = tabId == null ? undefined : pageVisibilityReports.get(tabId);
+    return latest && latest.report > since && latest.visibility === "hidden" ? { pageVisibility: "hidden" } : {};
+}
+
+// --- Storage ---------------------------------------------------------------
+
+function writeStorage(area, values) {
+    try {
+        const storage = browser.storage && browser.storage[area];
+        if (storage) Promise.resolve(storage.set(values)).catch(() => {});
+    } catch (_) { /* storage may not be available */ }
+}
+
+// --- Access the user hasn't given yet -----------------------------------
+//
+// A refused call marks its tab with "!" on the toolbar button, so the user can
+// see which tab is waiting and grant it from the popup there.
+
+/** @type {Map<number, string|null>} tabId to the origin a call was refused for. */
+const tabsAwaitingAccess = new Map();
+
+function markAwaitingAccess(tabId, origin) {
+    tabsAwaitingAccess.set(tabId, origin);
+    setTabBadge(tabId, "!", origin ? `tabhand is waiting for access to ${new URL(origin).host}` : "tabhand is waiting for access");
+}
+
+function clearAwaitingAccess(tabId) {
+    if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, "", "tabhand");
+}
+
+// After a grant, every tab whose site it covers stops waiting.
+function clearAwaitingGranted() {
+    for (const [tabId, waiting] of tabsAwaitingAccess) {
+        if (originGranted(waiting)) clearAwaitingAccess(tabId);
+    }
+}
+
+function setTabBadge(tabId, text, title) {
+    const quietly = (call) => {
+        try { Promise.resolve(call()).catch(() => {}); } catch (_) { /* not supported */ }
+    };
+    quietly(() => browser.action.setBadgeText({ tabId, text }));
+    quietly(() => browser.action.setTitle({ tabId, title }));
+}

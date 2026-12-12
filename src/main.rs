@@ -12,6 +12,7 @@ mod ipc;
 mod mcp;
 mod paths;
 mod protocol;
+mod tools;
 
 use clap::{Parser, Subcommand};
 

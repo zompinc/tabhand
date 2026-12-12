@@ -1,7 +1,9 @@
 // Builds the extension for each browser family into artifacts/extension/<target>:
-// the shared sources plus that family's manifest, stamped with the version
-// git gives (as Nerdbank.GitVersioning computes it for the Rust build:
-// major.minor from version.json, then the commit height since it changed).
+// the background files joined into one background.js (they are classic scripts
+// sharing one global, as MCPSafari loads them), the content scripts and pages
+// copied as they are, and that family's manifest, stamped with the version git
+// gives (as Nerdbank.GitVersioning computes it for the Rust build: major.minor
+// from version.json, then the commit height since it changed).
 
 import { execFileSync } from "node:child_process";
 import {
@@ -15,8 +17,24 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const src = join(root, "extension", "src");
 const git = (...args) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+
+// Load order matters only while the script loads: a statement that runs then
+// sees only what earlier files declared, so startup is last.
+const BACKGROUND_FILES = [
+  "../content/browser-shim.js",
+  "background-config.js",
+  "background-state.js",
+  "background-tabs.js",
+  "background-navigation.js",
+  "background-page.js",
+  "background-frames.js",
+  "background-router.js",
+  "background-bridge.js",
+  "background-startup.js",
+];
 
 function version() {
   const [major, minor] = JSON.parse(
@@ -29,16 +47,45 @@ function version() {
   return `${major}.${minor ?? 0}.${height}`;
 }
 
+function background() {
+  return BACKGROUND_FILES.map((file) => {
+    const body = readFileSync(join(src, "background", file), "utf8");
+    // Each file starts with "use strict"; once at the top is enough, and a
+    // repeat after other statements is only an expression.
+    return `// ---- ${file} ----\n${body.replace(/^"use strict";\n/, "")}`;
+  }).join("\n");
+}
+
 const stamped = version();
+const testOrigins = process.env.TABHAND_TEST_ORIGINS?.split(",") ?? [];
+let joined = `"use strict";\n${background()}`;
+if (testOrigins.length > 0) {
+  // The test build also counts them as chosen through tabhand
+  // (`effectiveGrants`), which an install-time grant alone is not.
+  const empty = "const TEST_GRANTS = [];";
+  if (!joined.includes(empty)) throw new Error(`no "${empty}" to fill in`);
+  joined = joined.replace(
+    empty,
+    `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
+  );
+}
 for (const target of ["chromium", "firefox"]) {
   const out = join(root, "artifacts", "extension", target);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  cpSync(join(root, "extension", "src"), out, { recursive: true });
+  cpSync(join(src, "content"), out, { recursive: true });
+  cpSync(join(src, "pages"), out, { recursive: true });
+  writeFileSync(join(out, "background.js"), joined);
   const manifest = JSON.parse(
     readFileSync(join(root, "extension", `manifest.${target}.json`), "utf8"),
   );
   manifest.version = stamped;
+  // For automated tests only: origins granted at install, so a test browser
+  // needs no click in the popup. Never set for a build anyone installs.
+  if (testOrigins.length > 0) {
+    manifest.host_permissions = testOrigins;
+    manifest.name += " (test build)";
+  }
   writeFileSync(
     join(out, "manifest.json"),
     JSON.stringify(manifest, null, 2) + "\n",

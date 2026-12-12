@@ -9,3 +9,16 @@ What only a person at the machine can check. Run after changes to the area named
 1. The toolbar popup says "Connected as b1". With an MCP client running tabhand, the popup lists it under "Connected agents" by `--name` or folder.
 1. Close the browser: within a few seconds `doctor` no longer lists it, and no `tabhand` host process is left running.
 1. `cargo run -- uninstall`, then reload the extension: the popup shows "Not connected" and the badge says "off".
+
+## Grants and options (popup, options page)
+
+1. On a site, open the popup: it says the site is not allowed and offers "Allow on this site". An agent's `snapshot` on that tab fails with `permission_required`, and the toolbar button shows "!" on that tab.
+1. Click "Allow on this site" and accept the browser's prompt: the "!" goes away, `tabs_context` shows the tab's URL and title, and the same `snapshot` works.
+1. "Stop allowing this site" in the popup, or "Remove" on the options page: the next call is refused again.
+1. Options, "Let agents open any website": off, `navigate` to an ungranted site fails with `navigation_not_allowed`; on, it loads (and the page is still unreadable until granted).
+1. Options, "Let agents run their own JavaScript": off, `javascript_tool` fails with `javascript_disabled`; on, it runs on granted sites.
+1. Popup, "Disconnect all agents": `status` from a running server lists no browser, and the popup offers "Reconnect", which brings it back.
+
+## Automated end to end
+
+A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. Never install such a build for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.

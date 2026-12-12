@@ -2,7 +2,9 @@
   "name": "tabhand",
   "private": true,
   "scripts": {
-    "prepare": "husky"
+    "prepare": "husky",
+    "test": "node --test --test-timeout=60000 extension/tests/",
+    "build:extension": "node scripts/build-extension.mjs"
   },
   "devDependencies": {
     "husky": "^9.1.7",

@@ -1,0 +1,166 @@
+"use strict";
+
+// The connection to the tabhand native host, which the browser starts on
+// `runtime.connectNative` and which relays every server's requests. Replaces
+// MCPSafari's WebSocket bridge: there is no port to dial and no token, since
+// only this extension can start the host (see docs/design.md).
+//
+// An open native port keeps a Chromium service worker alive, and the reconnect
+// alarm in background-startup.js wakes a stopped one to dial again.
+
+const HOST_NAME = "com.zomp.tabhand";
+
+/** @type {any} */
+let hostPort = null;
+// A fresh id for each host process, so a server key from an earlier host can't
+// match a server of this one (see `serverKey`).
+let hostSession = null;
+const hostState = {
+    connected: false,
+    handle: null,
+    hostVersion: null,
+    servers: [],
+    error: null,
+    userDisconnected: false,
+};
+
+function bridgeState() {
+    return { ...hostState };
+}
+
+function serverKey(server) {
+    return `${hostSession}:${server}`;
+}
+
+async function profileInfo() {
+    const stored = await browser.storage.local.get(["profileId", "profileName"]);
+    let profileId = stored.profileId;
+    if (!profileId) {
+        profileId = crypto.randomUUID();
+        await browser.storage.local.set({ profileId });
+    }
+    return { profileId, profileName: stored.profileName ?? null };
+}
+
+async function browserInfo() {
+    if (browser.runtime.getBrowserInfo) {
+        const info = await browser.runtime.getBrowserInfo();
+        return { browser: "firefox", browserVersion: info.version };
+    }
+    const brands = navigator.userAgentData?.brands ?? [];
+    const known = [
+        ["Microsoft Edge", "edge"],
+        ["Brave", "brave"],
+        ["Google Chrome", "chrome"],
+        ["Chromium", "chromium"],
+    ];
+    for (const [brand, name] of known) {
+        const match = brands.find((b) => b.brand === brand);
+        if (match) return { browser: name, browserVersion: match.version };
+    }
+    return { browser: "chromium", browserVersion: "" };
+}
+
+async function connectToHost() {
+    if (hostPort) return;
+    const { userDisconnected } = await browser.storage.session.get("userDisconnected");
+    hostState.userDisconnected = userDisconnected === true;
+    if (hostState.userDisconnected) return;
+    let port;
+    try {
+        port = browser.runtime.connectNative(HOST_NAME);
+    } catch (e) {
+        hostState.error = String(e?.message ?? e);
+        updateConnectionBadge();
+        return;
+    }
+    hostPort = port;
+    hostSession = crypto.randomUUID();
+    port.onMessage.addListener((message) => onHostMessage(port, message));
+    port.onDisconnect.addListener(() => {
+        // Chromium reports why in lastError, Firefox in port.error.
+        const why = browser.runtime.lastError?.message ?? port.error?.message;
+        if (hostPort !== port) return;
+        hostPort = null;
+        Object.assign(hostState, {
+            connected: false,
+            handle: null,
+            servers: [],
+            error: why ?? "The native host closed the connection.",
+        });
+        updateConnectionBadge();
+    });
+    const [profile, info] = await Promise.all([profileInfo(), browserInfo()]);
+    port.postMessage({ type: "hello", ...info, ...profile, extensionVersion: EXTENSION_VERSION });
+}
+
+function disconnectFromHost(reason) {
+    browser.storage.session.set({ userDisconnected: true });
+    hostState.userDisconnected = true;
+    const port = hostPort;
+    hostPort = null;
+    if (port) port.disconnect();
+    Object.assign(hostState, { connected: false, handle: null, servers: [], error: reason });
+    updateConnectionBadge();
+}
+
+async function reconnectToHost() {
+    await browser.storage.session.set({ userDisconnected: false });
+    hostState.userDisconnected = false;
+    await connectToHost();
+}
+
+function onHostMessage(port, message) {
+    if (!message || typeof message !== "object") return;
+    switch (message.type) {
+        case "hello":
+            Object.assign(hostState, {
+                connected: true,
+                handle: message.handle,
+                hostVersion: message.hostVersion,
+                error: null,
+            });
+            updateConnectionBadge();
+            break;
+        case "servers":
+            hostState.servers = Array.isArray(message.servers) ? message.servers : [];
+            break;
+        case "request":
+            answerRequest(port, message);
+            break;
+    }
+}
+
+// One request in, one response out, in MCPSafari's response shape: `success`,
+// `data` as a JSON string, or `error` with `errorCode` and `recoveryAction`.
+async function answerRequest(port, message) {
+    const { server, id, method, params } = message;
+    let response;
+    try {
+        await sessionRestored;
+        response = await handleRequest({ id, action: method, params: params ?? {} }, serverKey(server));
+    } catch (err) {
+        response = failureResponse(id, err);
+    }
+    if (hostPort !== port) return;
+    try {
+        port.postMessage({ type: "response", server, ...response, id });
+    } catch (err) {
+        // Over the browser's limit for one message: tell the server rather than
+        // leave it waiting out its timeout.
+        port.postMessage({
+            type: "response",
+            server,
+            ...failureResponse(id, toolError("response_too_large", `The result could not be sent: ${err.message}`, "fix_input")),
+            id,
+        });
+    }
+}
+
+function updateConnectionBadge() {
+    const text = hostState.connected ? "" : "off";
+    try {
+        browser.action.setBadgeText({ text });
+        browser.action.setBadgeBackgroundColor({ color: "#9e9e9e" });
+    } catch (_) { /* not supported */ }
+}
