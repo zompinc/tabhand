@@ -131,10 +131,14 @@ async function cropAndScalePng(base64, crop, scale) {
     if (!crop && scale === 1) return base64;
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    const x = Math.max(0, Math.floor(crop?.x ?? 0));
-    const y = Math.max(0, Math.floor(crop?.y ?? 0));
-    const width = Math.min(bitmap.width - x, Math.ceil(crop?.width ?? bitmap.width));
-    const height = Math.min(bitmap.height - y, Math.ceil(crop?.height ?? bitmap.height));
+    // Clamped on each side separately: a crop that starts before the capture
+    // loses that part, rather than keeping its width and shifting over.
+    const left = Math.floor(crop?.x ?? 0);
+    const top = Math.floor(crop?.y ?? 0);
+    const x = Math.max(0, left);
+    const y = Math.max(0, top);
+    const width = Math.min(bitmap.width, left + Math.ceil(crop?.width ?? bitmap.width)) - x;
+    const height = Math.min(bitmap.height, top + Math.ceil(crop?.height ?? bitmap.height)) - y;
     if (width <= 0 || height <= 0) {
         throw toolError("target_not_visible", "The element is outside the captured viewport", "take_snapshot");
     }
