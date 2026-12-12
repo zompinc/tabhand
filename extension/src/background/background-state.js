@@ -452,8 +452,10 @@ function markAwaitingAccess(tabId, origin) {
     setTabBadge(tabId, "!", origin ? `tabhand is waiting for access to ${new URL(origin).host}` : "tabhand is waiting for access");
 }
 
+// null rather than "": the tab then shows the browser-wide badge again, such
+// as "off" while disconnected, instead of an empty one of its own.
 function clearAwaitingAccess(tabId) {
-    if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, "", "tabhand");
+    if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, null, null);
 }
 
 // After a grant, every tab whose site it covers stops waiting. A tab refused
