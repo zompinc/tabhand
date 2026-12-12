@@ -456,10 +456,20 @@ function clearAwaitingAccess(tabId) {
     if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, "", "tabhand");
 }
 
-// After a grant, every tab whose site it covers stops waiting.
-function clearAwaitingGranted() {
-    for (const [tabId, waiting] of tabsAwaitingAccess) {
-        if (originGranted(waiting)) clearAwaitingAccess(tabId);
+// After a grant, every tab whose site it covers stops waiting. A tab refused
+// while the browser hid its URL has no origin on record, so its URL is read
+// again now that the grant may have made it visible.
+async function clearAwaitingGranted() {
+    for (const [tabId, waiting] of [...tabsAwaitingAccess]) {
+        let origin = waiting;
+        if (origin === null) {
+            try {
+                origin = originOfUrl((await browser.tabs.get(tabId)).url);
+            } catch {
+                continue;
+            }
+        }
+        if (originGranted(origin)) clearAwaitingAccess(tabId);
     }
 }
 
